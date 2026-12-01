@@ -1,9 +1,9 @@
 ---
-title: Introduction to event sourcing
-description: What event sourcing is, how it works, why you might use it, and how it differs from the alternatives. An illustrated introduction for engineers.
+title: Introduction to Event Sourcing
+description: What Event Sourcing is, how it works, why you might use it, and how it differs from the alternatives. An illustrated introduction for engineers.
 template: splash
 hero:
-  title: An introduction to event sourcing
+  title: An introduction to Event Sourcing
   tagline: Illustrated for engineers. What it is, how it works, why you'd use it, and what it costs.
 ---
 
@@ -22,7 +22,7 @@ import Comparison from '../../components/event-sourcing/Comparison.astro';
 <HeroSplit />
 
 <p class="es-lede">
-Most systems store the current state of things and overwrite it on every change. Event sourcing
+Most systems store the current state of things and overwrite it on every change. Event Sourcing
 stores the changes themselves, as an append-only sequence of facts, and works out the current state
 from them. That small change of perspective has big consequences.
 </p>
@@ -33,7 +33,7 @@ and drag them.
 
 <p class="es-eyebrow">01 · What it is</p>
 
-## What is event sourcing?
+## What is Event Sourcing?
 
 An **event** is a fact about something that happened in your domain, named in the past tense:
 `item-added`, `item-removed`, `checked-out`. Events are **immutable**. Once something has happened,
@@ -120,7 +120,7 @@ Events also make excellent **integration points**. Other services and teams can 
 facts they care about, such as `checked-out`, without coupling to your database schema, and they
 can rebuild their own view of the world by replaying from the beginning.
 
-Event sourcing tends to pay off most in domains where *what happened* matters as much as *what is*:
+Event Sourcing tends to pay off most in domains where *what happened* matters as much as *what is*:
 finance, logistics, ordering, bookings, compliance-heavy workflows, and anywhere you've been asked
 "how did it get into this state?" and couldn't answer.
 
@@ -128,12 +128,12 @@ finance, logistics, ordering, bookings, compliance-heavy workflows, and anywhere
 
 ## How it differs from the alternatives
 
-Event sourcing isn't the only way to keep history or share changes. Here's how it compares with the
+Event Sourcing isn't the only way to keep history or share changes. Here's how it compares with the
 approaches you're likely to reach for first.
 
 <Comparison />
 
-|                                     | CRUD          | Audit tables      | Change data capture | Messaging / Kafka       | Event sourcing     |
+|                                     | CRUD          | Audit tables      | Change data capture | Messaging / Kafka       | Event Sourcing     |
 | ----------------------------------- | ------------- | ----------------- | ------------------- | ----------------------- | ------------------ |
 | Source of truth                     | Current state | Current state     | Current state       | Usually a separate DB   | The events         |
 | Keeps full history                  | No            | If code remembers | While retained      | While retained          | Yes, by design     |
@@ -150,7 +150,7 @@ matters) with plain CRUD (where it doesn't).
 
 ## The trade-offs
 
-Event sourcing is a powerful tool, not a free one. Go in with your eyes open.
+Event Sourcing is a powerful tool, not a free one. Go in with your eyes open.
 
 <CardGrid>
 	<Card title="Events are forever" icon="padlock">
@@ -180,7 +180,7 @@ event-source a whole system: start with the part of the domain where history and
 
 <p class="es-eyebrow">06 · In practice</p>
 
-## Event sourcing with logicblocks.event.store
+## Event Sourcing with logicblocks.event.store
 
 `logicblocks.event.store` gives you the building blocks described above for Python, using
 `asyncio`. Events are grouped into a **log** of **categories** of **streams**. They're stored by a

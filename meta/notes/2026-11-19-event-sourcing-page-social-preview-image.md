@@ -30,7 +30,7 @@ leftover highlight from the mug step.
 |-------|-------|------|---------|
 | Social card | `docs/public/event-sourcing-social.png` (in the repo) | 1200×630, opaque, ~85 KB | The page's `og:image`: the link preview shown by Slack, LinkedIn, Twitter/X, etc. |
 | Transparent pane | not kept in the repo | 1030×642 (2× scale), alpha | The pane on its own with transparent rounded corners, to reuse on other backgrounds. Its panel fill is slightly translucent (alpha ≈ 228), so it looks a little different on backgrounds other than the site's dark one. |
-| Light/dark pane screenshots | not kept in the repo | 1030×642 | The first captures, with the page background showing in the corners; replaced by the two above. |
+| Light/dark pane screenshots | `meta/notes/2026-11-19-event-sourcing-page-social-preview-image/event-sourcing-pane-{light,dark}.png` | 1030×642 (2× scale), opaque | The pane in each theme, with the page background showing in the corners; kept for reuse on other projects. |
 
 The social card is the transparent pane scaled to 518 px tall, centred with
 56 px padding top and bottom on the site's dark page background
@@ -114,3 +114,7 @@ await sharp(card).flatten({ background: pageBackground }).png({ compressionLevel
 
 For a light-theme capture, change `colorScheme` and the `starlight-theme`
 value to `'light'`.
+
+For the light/dark pane screenshots, run the same capture once per theme,
+skip the background-clearing `evaluate` and `omitBackground`, and stop after
+`pane.screenshot`.

@@ -1,9 +1,9 @@
 ---
-title: An introduction to event-sourcing
-description: Event-sourcing tends to pay off most in domains where **_what happened_** matters as much as **_what is_**.
+title: An introduction to Event Sourcing
+description: Event Sourcing tends to pay off most in domains where **_what happened_** matters as much as **_what is_**.
 template: splash
 hero:
-  title: An introduction to event-sourcing
+  title: An introduction to Event Sourcing
   tagline: An interactive walkthrough. The basic concepts, why it's so powerful, and how to get started.
 head:
   - tag: meta
@@ -38,16 +38,16 @@ import Comparison from '../../components/event-sourcing/Comparison.astro';
 
 
 <p class="es-eyebrow">01 · An Overview</p>
-## What is event-sourcing?
+## What is Event Sourcing?
 
 <p class="es-lede">
-Event-sourcing is an alternative approach for data and state management that is more flexibile and 
+Event Sourcing is an alternative approach for data and state management that is more flexibile and 
 scalabile than a traditional CRUD setup.
 
 Instead of recording the consequences of changes, you simply record the changes themselves. They are
 the source of truth, and you derive the resulting state when needed.
 
-Especially when building distributed microservices, event-sourcing has become a necessity and _the_
+Especially when building distributed microservices, Event Sourcing has become a necessity and _the_
 standard.
 </p>
 <br/>
@@ -56,7 +56,7 @@ standard.
 <OverviewAnimation />
 
 <p class="es-lede">
-Traditional CRUD systems store the current state, overwriting it on every change. Event-sourcing 
+Traditional CRUD systems store the current state, overwriting it on every change. Event Sourcing 
 stores the changes themselves, as an append-only sequence of facts. The current state is derived 
 from them. This small change of perspecive has big consequences.
 
@@ -150,18 +150,18 @@ Events also make excellent **_integration points_**. Other services can subscrib
 yours that they care about, such as `checked-out`, without accessing to your database. They operate
 from their own projections.
 
-Event-sourcing tends to pay off most in domains where **_what happened_** matters as much as **_what
+Event Sourcing tends to pay off most in domains where **_what happened_** matters as much as **_what
 is_**. Finance, logistics, ordering, bookings, compliance-heavy workflows: anywhere you've been
 asked "how did it get here?" and couldn't answer.
 
 <p class="es-eyebrow">04 · Alternatives</p>
 
 ## How it compares
-Event-sourcing isn't the only technique for maintaining history or sharing changes, and is by no means a silver bullet. Here's how it compares with other common practices:
+Event Sourcing isn't the only technique for maintaining history or sharing changes, and is by no means a silver bullet. Here's how it compares with other common practices:
 
 <Comparison />
 
-|                                     | CRUD          | Audit tables      | Change data capture | Messaging / Kafka       | Event-sourcing     |
+|                                     | CRUD          | Audit tables      | Change data capture | Messaging / Kafka       | Event Sourcing     |
 | ----------------------------------- | ------------- | ----------------- | ------------------- | ----------------------- | ------------------ |
 | Source of truth                     | Current state | Current state     | Current state       | Usually a separate DB   | The events         |
 | Keeps full history                  | No            | If code remembers | While retained      | While retained          | Yes, by design     |
@@ -182,7 +182,7 @@ Event-based systems can go by many names, and many related techniques are often 
 
 ## The trade-offs
 
-Event-sourcing's simplicity can belie 
+Event Sourcing's simplicity can belie 
 
 <CardGrid>
 	<Card title="Events are forever" icon="padlock">
@@ -204,7 +204,7 @@ Event-sourcing's simplicity can belie
 	</Card>
 </CardGrid>
 
-Event-sourcing can be overkill for small or constrained projects with no need to retain history.
+Event Sourcing can be overkill for small or constrained projects with no need to retain history.
 However, most commercial applications eventually reach a level of complexity such the issues
 arrising call for evented solutions. Transitioning a legacy, CRUD system into an evented system can
 be painful, but not every domain must operate the same way. Begin where history and intent matter
@@ -212,7 +212,7 @@ most.
 
 <p class="es-eyebrow">06 · In practice</p>
 
-## Event-sourcing with logicblocks.event.store
+## Event Sourcing with logicblocks.event.store
 
 **`logicblocks.event.store`** gives you the building blocks described above for Python, using
 `asyncio`. 

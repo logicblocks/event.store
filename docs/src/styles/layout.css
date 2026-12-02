@@ -3,6 +3,23 @@
 	content: none;
 }
 
+/* Starlight hides the social icons on narrow screens and repeats them in the mobile menu; keep them in the header instead. */
+.header .right-group {
+	display: flex;
+}
+
+/* Once search collapses to an icon, it sits at the far end with the social icons beside the title. */
+@media (width < 50rem) {
+	.header .right-group {
+		order: 1;
+	}
+
+	.header > :has(> site-search) {
+		order: 2;
+		margin-inline-start: auto;
+	}
+}
+
 /* Starlight widens the table of contents with the viewport; keep it at the sidebar's width instead. */
 @media (min-width: 72rem) {
 	.right-sidebar-container {

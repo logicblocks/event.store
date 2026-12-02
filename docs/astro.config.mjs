@@ -46,6 +46,8 @@ export default defineConfig({
 				ThemeProvider: './src/components/brand/ThemeProvider.astro',
 				Hero: './src/components/brand/Hero.astro',
 				ThemeSelect: './src/components/brand/HeaderThemeSelect.astro',
+				SocialIcons: './src/components/brand/SocialIcons.astro',
+				MobileMenuFooter: './src/components/brand/MobileMenuFooter.astro',
 				Footer: './src/components/brand/Footer.astro',
 				...(isDraft ? { Banner: './src/components/DraftBanner.astro' } : {}),
 			},

@@ -265,7 +265,7 @@ wheels = [
 
 [[package]]
 name = "logicblocks-event-store"
-version = "0.1.12a13"
+version = "0.1.12a14"
 source = { editable = "." }
 dependencies = [
     { name = "aiologic" },

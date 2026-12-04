@@ -1,7 +1,6 @@
 ---
 import Default from '@astrojs/starlight/components/SocialIcons.astro';
-import { Image } from 'astro:assets';
-import atomicIcon from '../../assets/atomic-icon.png';
+import atomicIcon from '../../assets/atomic-logo-monochrome-128x128-red.png';
 ---
 
 <Default />
@@ -11,9 +10,10 @@ import atomicIcon from '../../assets/atomic-icon.png';
 	rel="noopener"
 	class="atomic-link sl-flex"
 	title="Atomic Innovation"
+	style={`--atomic-icon: url(${atomicIcon.src})`}
 >
 	<span class="sr-only">Atomic Innovation</span>
-	<Image src={atomicIcon} alt="" width={32} height={32} />
+	<span class="atomic-icon" aria-hidden="true"></span>
 </a>
 
 <style>
@@ -21,16 +21,19 @@ import atomicIcon from '../../assets/atomic-icon.png';
 		align-items: center;
 		padding: 0.5em;
 		margin: -0.5em;
-		opacity: 0.85;
-		transition: opacity 0.15s ease;
+		color: var(--sl-color-text-accent);
 	}
 
 	.atomic-link:hover {
-		opacity: 1;
+		color: var(--sl-color-white);
 	}
 
-	.atomic-link img {
-		width: 1.25rem;
-		height: 1.25rem;
+	/* The logo is used as a mask so it takes the link colour, matching the GitHub icon in every theme. */
+	.atomic-icon {
+		/* The cube tapers at top and bottom, so it needs to be a little larger to match the GitHub mark visually. */
+		width: 1.05em;
+		height: 1.05em;
+		background-color: currentColor;
+		mask: var(--atomic-icon) center / contain no-repeat;
 	}
 </style>

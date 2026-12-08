@@ -90,8 +90,11 @@ def make_subscriber[E: Event](
 ) -> "EventSubscriptionConsumer[E]":
     """Create a subscriber that consumes events from the sources it is given.
 
-    The returned subscriber creates an `EventSourceConsumer` for each source
-    it accepts, all sharing a single `EventConsumerStateStore`.
+    The returned subscriber creates an `EventSourceConsumer`, with its own
+    `EventConsumerStateStore`, for each source it accepts. Withdrawing a
+    source discards both, so a source accepted again later resumes from the
+    latest saved state, including state saved by other subscribers in the
+    group.
 
     Args:
         subscriber_group: The group the subscriber belongs to. Subscribers
@@ -118,11 +121,6 @@ def make_subscriber[E: Event](
     subscriber_id = (
         subscriber_id if subscriber_id is not None else str(uuid4())
     )
-    state_store = EventConsumerStateStore(
-        category=subscriber_state_category,
-        converter=subscriber_state_converter,
-        persistence_interval=subscriber_state_persistence_interval,
-    )
 
     def delegate_factory[I: EventSourceIdentifier](
         source: EventSource[I, E],
@@ -130,7 +128,11 @@ def make_subscriber[E: Event](
         return EventSourceConsumer(
             source=source,
             processor=event_processor,
-            state_store=state_store,
+            state_store=EventConsumerStateStore(
+                category=subscriber_state_category,
+                converter=subscriber_state_converter,
+                persistence_interval=subscriber_state_persistence_interval,
+            ),
             logger=logger,
             save_state_after_consumption=save_state_after_consumption,
         )

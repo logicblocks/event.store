@@ -241,8 +241,9 @@ subscriber = make_event_store_subscriber(
 
 Each subscriber keeps an
 [`EventConsumerStateStore`](/event.store/reference/processing/#logicblocks.event.processing.EventConsumerStateStore)
-for its progress. When an event is processed, the store records the state
-that the converter produces for that event in memory. For
+for its progress on each source it has accepted. When an event is processed,
+the store records the state that the converter produces for that event in
+memory. For
 `make_event_store_subscriber` that state looks like
 `{"last_sequence_number": 4}`.
 

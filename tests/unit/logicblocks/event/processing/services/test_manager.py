@@ -11,6 +11,11 @@ from typing import Any, cast
 from uuid import UUID
 
 import pytest
+from logicblocks.event.testlogging.logger import (
+    CapturingLogger,
+    LogEvent,
+    LogLevel,
+)
 
 from logicblocks.event.processing import (
     ProcessStatus,
@@ -554,6 +559,93 @@ class TestServiceManagerExceptionHandling:
 
         assert exceptional_future.exception() is not None
         assert working_future.result() == 10
+
+
+SERVICE_FAILED_LOG_EVENT = "event.processing.service-manager.service-failed"
+
+
+class TestServiceManagerFailureLogging:
+    @pytest.mark.parametrize(
+        "execution_mode", [ExecutionMode.FOREGROUND, ExecutionMode.BACKGROUND]
+    )
+    @pytest.mark.parametrize(
+        "isolation_mode",
+        [
+            IsolationMode.MAIN_THREAD,
+            IsolationMode.SHARED_THREAD,
+            IsolationMode.DEDICATED_THREAD,
+        ],
+    )
+    async def test_logs_failure_of_service(
+        self, execution_mode: ExecutionMode, isolation_mode: IsolationMode
+    ):
+        exception = RuntimeError("Service raised")
+
+        class FailingService(Service[None]):
+            async def execute(self) -> None:
+                raise exception
+
+        logger = CapturingLogger.create()
+        manager = ServiceManager(logger=logger)
+        manager.register(
+            FailingService(),
+            name="failing",
+            execution_mode=execution_mode,
+            isolation_mode=isolation_mode,
+        )
+
+        await manager.start()
+        await asyncio.gather(
+            manager.services["failing"].future, return_exceptions=True
+        )
+        await manager.stop()
+
+        assert logger.find_event(SERVICE_FAILED_LOG_EVENT) == LogEvent(
+            event=SERVICE_FAILED_LOG_EVENT,
+            level=LogLevel.ERROR,
+            context={"service": "failing", "exc_info": exception},
+            args=(),
+            is_async=False,
+            exc_info=None,
+        )
+
+    @pytest.mark.parametrize(
+        "isolation_mode",
+        [
+            IsolationMode.MAIN_THREAD,
+            IsolationMode.SHARED_THREAD,
+            IsolationMode.DEDICATED_THREAD,
+        ],
+    )
+    async def test_does_not_log_failure_of_service_cancelled_on_stop(
+        self, isolation_mode: IsolationMode
+    ):
+        running = threading.Event()
+
+        class LongRunningService(Service[None]):
+            async def execute(self) -> None:
+                while True:
+                    running.set()
+                    await asyncio.sleep(0)
+
+        logger = CapturingLogger.create()
+        manager = ServiceManager(logger=logger)
+        manager.register(
+            LongRunningService(),
+            name="long-running",
+            isolation_mode=isolation_mode,
+        )
+
+        await manager.start()
+
+        async def service_has_started():
+            while not running.is_set():
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(service_has_started(), timeout=0.1)
+        await manager.stop()
+
+        assert logger.find_events(SERVICE_FAILED_LOG_EVENT) == []
 
 
 class TestServiceManagerLongRunningServices:

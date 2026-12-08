@@ -3,6 +3,7 @@ import threading
 from abc import ABC, abstractmethod
 from asyncio import Future, Task
 from collections.abc import Mapping, Sequence
+from functools import partial
 from types import TracebackType
 from typing import Any, Self, override
 from uuid import uuid4
@@ -23,6 +24,10 @@ from .types import (
     Service,
     ServiceDefinition,
 )
+
+
+def log_event_name(event: str) -> str:
+    return f"event.processing.service-manager.{event}"
 
 
 class ExecutableManagedServiceState[T](
@@ -354,19 +359,21 @@ class ServiceManager:
         self, state: ExecutableManagedServiceState[Any]
     ):
         fut = await self._service_executor.schedule(state)
-        fut.add_done_callback(
-            lambda done: self._log_service_failure(state.name, done)
-        )
+        fut.add_done_callback(partial(self._log_service_failure, state))
         state.register_future(fut)
         return fut
 
-    def _log_service_failure(self, name: str, fut: Future[Any]):
+    def _log_service_failure(
+        self, state: ManagedServiceState[Any], fut: Future[Any]
+    ):
         if fut.cancelled() or (exception := fut.exception()) is None:
             return
 
         self._logger.error(
-            "event.processing.service-manager.service-failed",
-            service=name,
+            log_event_name("service-failed"),
+            service=state.name,
+            execution_mode=state.execution_mode.name,
+            isolation_mode=state.isolation_mode.name,
             exc_info=exception,
         )
 

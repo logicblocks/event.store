@@ -102,9 +102,17 @@ include the traceback.
 
 | Event | Level | When |
 | --- | --- | --- |
-| `event.processing.service-manager.service-failed` | error | a service registered with a `ServiceManager` raised, with the `service` name and the traceback |
+| `event.processing.service-manager.service-failed` | error | a service registered with a `ServiceManager` raised, with the `service` name, its `execution_mode` and `isolation_mode`, and the traceback |
 
-A service cancelled by `stop()` isn't logged as failed.
+A cancelled service isn't logged as failed, whether `stop()` cancelled it
+or something else did.
+
+The brokers and `EventSourceConsumer` log their own failures, such as
+`event.processing.broker.failed` or
+`event.consumer.source.processor-failed`, and then re-raise. When one of
+them runs as a service, a single failure can therefore produce more than
+one error line, each with the traceback. Filter or deduplicate on the
+event name if that matters to your alerting.
 
 ## Levels
 

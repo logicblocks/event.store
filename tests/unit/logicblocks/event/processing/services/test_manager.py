@@ -565,17 +565,8 @@ SERVICE_FAILED_LOG_EVENT = "event.processing.service-manager.service-failed"
 
 
 class TestServiceManagerFailureLogging:
-    @pytest.mark.parametrize(
-        "execution_mode", [ExecutionMode.FOREGROUND, ExecutionMode.BACKGROUND]
-    )
-    @pytest.mark.parametrize(
-        "isolation_mode",
-        [
-            IsolationMode.MAIN_THREAD,
-            IsolationMode.SHARED_THREAD,
-            IsolationMode.DEDICATED_THREAD,
-        ],
-    )
+    @pytest.mark.parametrize("execution_mode", list(ExecutionMode))
+    @pytest.mark.parametrize("isolation_mode", list(IsolationMode))
     async def test_logs_failure_of_service(
         self, execution_mode: ExecutionMode, isolation_mode: IsolationMode
     ):
@@ -603,20 +594,45 @@ class TestServiceManagerFailureLogging:
         assert logger.find_event(SERVICE_FAILED_LOG_EVENT) == LogEvent(
             event=SERVICE_FAILED_LOG_EVENT,
             level=LogLevel.ERROR,
-            context={"service": "failing", "exc_info": exception},
+            context={
+                "service": "failing",
+                "execution_mode": execution_mode.name,
+                "isolation_mode": isolation_mode.name,
+                "exc_info": exception,
+            },
             args=(),
             is_async=False,
             exc_info=None,
         )
 
-    @pytest.mark.parametrize(
-        "isolation_mode",
-        [
-            IsolationMode.MAIN_THREAD,
-            IsolationMode.SHARED_THREAD,
-            IsolationMode.DEDICATED_THREAD,
-        ],
-    )
+    @pytest.mark.parametrize("execution_mode", list(ExecutionMode))
+    @pytest.mark.parametrize("isolation_mode", list(IsolationMode))
+    async def test_does_not_log_failure_of_service_that_succeeds(
+        self, execution_mode: ExecutionMode, isolation_mode: IsolationMode
+    ):
+        class SucceedingService(Service[int]):
+            async def execute(self) -> int:
+                return 42
+
+        logger = CapturingLogger.create()
+        manager = ServiceManager(logger=logger)
+        manager.register(
+            SucceedingService(),
+            name="succeeding",
+            execution_mode=execution_mode,
+            isolation_mode=isolation_mode,
+        )
+
+        await manager.start()
+        result = await manager.services["succeeding"].future
+        await manager.stop()
+
+        assert (result, logger.find_events(SERVICE_FAILED_LOG_EVENT)) == (
+            42,
+            [],
+        )
+
+    @pytest.mark.parametrize("isolation_mode", list(IsolationMode))
     async def test_does_not_log_failure_of_service_cancelled_on_stop(
         self, isolation_mode: IsolationMode
     ):
@@ -645,6 +661,8 @@ class TestServiceManagerFailureLogging:
         await asyncio.wait_for(service_has_started(), timeout=0.1)
         await manager.stop()
 
+        with pytest.raises(CancelledError):
+            manager.services["long-running"].future.result()
         assert logger.find_events(SERVICE_FAILED_LOG_EVENT) == []
 
 

@@ -367,7 +367,18 @@ A `NewEvent` has these fields:
 | `occurred_at` | When the event happened in the domain. Defaults to `observed_at`. Set it when recording past events. |
 
 You can also pass `clock=` to control the default for `observed_at`, which
-helps in tests.
+helps in tests. See [Clocks](/event.store/guides/testing/#clocks).
+
+When an event records something that happened elsewhere, such as a webhook
+call, a row in a file or a change in another system, set `occurred_at` to
+when it happened there. Leave `observed_at` for the library to set. Readers
+can then tell when something happened apart from when your service learnt
+about it.
+
+Always use time zone aware datetimes in UTC, such as `datetime.now(UTC)`. A
+naive datetime, such as the one `datetime.now()` returns, has no time zone,
+so what it means depends on the time zone of the server that created it. The
+library doesn't add a time zone to a naive datetime.
 
 A `StoredEvent` has the same fields, plus the ones the store assigns:
 

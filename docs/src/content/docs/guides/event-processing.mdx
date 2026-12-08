@@ -53,6 +53,28 @@ the events it doesn't handle. Each event counts as processed once
 `process_event` returns. If `process_event` raises, the exception is logged
 and re-raised, and the event is not marked as processed.
 
+So don't switch a processor off inside `process_event`, for example by
+returning early while a feature flag is off. The events that arrive in the
+meantime still count as processed, the subscriber's progress moves past
+them, and they're never processed once you turn the flag on. Check the flag
+where you set up the services, as in the next section, and only register
+the subscriber and its polling service when it's on:
+
+```python
+if welcome_emails_enabled:
+    await event_broker.register(subscriber)
+    service_manager.register(
+        PollingService(service=CallableService(subscriber.consume_all))
+    )
+```
+
+The flag then takes effect when the process next starts. The subscriber
+carries on from its last saved progress, so it processes the events that
+arrived while it was off.
+
+Register both or neither. The broker can hand sources to a registered
+subscriber that nothing polls, and then nothing consumes them.
+
 ## Run a processor in the background
 
 This example runs the processor against the `profiles` category, using
@@ -60,6 +82,7 @@ in-memory storage:
 
 ```python
 import asyncio
+import uuid
 from datetime import timedelta
 
 from logicblocks.event.processing import (
@@ -101,7 +124,7 @@ async def main():
     )
 
     event_broker = make_event_broker(
-        node_id="node-1",
+        node_id=str(uuid.uuid4()),
         broker_type=EventBrokerType.Singleton,
         storage_type=EventBrokerStorageType.InMemory,
         settings=SingletonEventBrokerSettings(),
@@ -170,6 +193,18 @@ creates a subscriber for events read from an event store. It takes:
 - `save_state_after_consumption`, whether to save progress at the end of
   each `consume_all` call. It defaults to `True`;
 - `event_processor`, the processor to pass events to.
+
+Give each piece of work, such as each reaction or projection, its own
+subscriber group, even when two of them consume the same events. The
+distributed broker hands each source to one subscriber in a group, so if two
+reactions share a group, only one of them sees the events. Give each group
+its own state category too, as
+[Track and resume progress](#track-and-resume-progress) explains.
+
+If you pass `subscriber_id`, make it unique to each process as well. The
+distributed broker identifies a subscriber by its group and ID, so processes
+that share both share one record, and both consume the sources allocated
+to that record.
 
 [`make_subscriber`](/event.store/reference/processing/#logicblocks.event.processing.make_subscriber)
 takes the same arguments plus a `subscriber_state_converter`, which decides
@@ -336,6 +371,14 @@ storing and querying projections.
 takes a node ID, a broker type and a storage type. The node ID names the
 process the broker runs in.
 
+Generate a new node ID each time a process starts, for example with
+`str(uuid.uuid4())`, so that it's
+[unique among the nodes sharing a database](/event.store/concepts/distributed-event-broker/#nodes-subscribers-and-subscriptions).
+Don't give every replica the same fixed ID. The broker doesn't use the node
+ID to allocate sources, so a shared ID doesn't stop it working, but you can
+no longer tell the nodes apart: the broker's log entries carry the node ID
+as `node`, and the `subscribers` table records it against each subscriber.
+
 Use
 [`EventBrokerType.Singleton`](/event.store/reference/processing/#logicblocks.event.processing.EventBrokerType.Singleton)
 when one process consumes the events. The singleton broker hands every
@@ -382,10 +425,12 @@ distributed broker with in-memory storage behaves like a single node, which
 is useful for testing code that uses the distributed broker:
 
 ```python
+import uuid
+
 from logicblocks.event.processing import DistributedEventBrokerSettings
 
 event_broker = make_event_broker(
-    node_id="node-1",
+    node_id=str(uuid.uuid4()),
     broker_type=EventBrokerType.Distributed,
     storage_type=EventBrokerStorageType.InMemory,
     settings=DistributedEventBrokerSettings(
@@ -407,6 +452,8 @@ and their index files, before you start the broker. See the
 database.
 
 ```python
+import uuid
+
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -433,7 +480,7 @@ async def main():
         # create the processor and subscriber as before
 
         event_broker = make_event_broker(
-            node_id="node-1",
+            node_id=str(uuid.uuid4()),
             broker_type=EventBrokerType.Distributed,
             storage_type=EventBrokerStorageType.Postgres,
             settings=DistributedEventBrokerSettings(),
@@ -477,6 +524,7 @@ retry strategy that waits. Inside `main` from the first example:
 
 ```python
 import signal
+import uuid
 
 from logicblocks.event.processing import (
     ConstantRetryStrategy,
@@ -490,7 +538,7 @@ retry_after_five_seconds = RetryErrorHandler(
 )
 
 event_broker = make_event_broker(
-    node_id="node-1",
+    node_id=str(uuid.uuid4()),
     broker_type=EventBrokerType.Singleton,
     storage_type=EventBrokerStorageType.InMemory,
     settings=SingletonEventBrokerSettings(),
@@ -538,3 +586,99 @@ processed again on the next run.
 To check on a running broker, read its `status`, a
 [`ProcessStatus`](/event.store/reference/processing/#logicblocks.event.processing.ProcessStatus)
 such as `running`, `waiting` or `errored`.
+
+## Run inside a web application
+
+You can run the broker and subscribers inside a web application. Start the
+service manager when the application starts, and stop it when the
+application shuts down, before you close the connection pool. With FastAPI,
+which you install separately, do this in the lifespan function. This
+example uses `connection_settings` and `WelcomeEmailProcessor` from earlier
+on this page:
+
+```python
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from logicblocks.event.processing import (
+    CallableService,
+    DistributedEventBrokerSettings,
+    EventBrokerStorageType,
+    EventBrokerType,
+    PollingService,
+    ServiceManager,
+    make_event_broker,
+    make_event_store_subscriber,
+)
+from logicblocks.event.store import EventStore, PostgresEventStorageAdapter
+from logicblocks.event.types import CategoryIdentifier
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with AsyncConnectionPool[AsyncConnection](
+        connection_settings.to_connection_string(), open=False
+    ) as connection_pool:
+        event_store = EventStore(
+            PostgresEventStorageAdapter(connection_source=connection_pool)
+        )
+        subscriber = make_event_store_subscriber(
+            subscriber_group="welcome-emails",
+            subscription_request=CategoryIdentifier(category="profiles"),
+            subscriber_state_category=event_store.category(
+                category="welcome-emails-state"
+            ),
+            event_processor=WelcomeEmailProcessor(),
+        )
+        event_broker = make_event_broker(
+            node_id=str(uuid.uuid4()),
+            broker_type=EventBrokerType.Distributed,
+            storage_type=EventBrokerStorageType.Postgres,
+            settings=DistributedEventBrokerSettings(),
+            connection_settings=connection_settings,
+            connection_pool=connection_pool,
+        )
+        await event_broker.register(subscriber)
+
+        service_manager = (
+            ServiceManager()
+            .register(event_broker)
+            .register(
+                PollingService(service=CallableService(subscriber.consume_all))
+            )
+        )
+
+        await service_manager.start()
+        try:
+            yield
+        finally:
+            await service_manager.stop()
+
+
+app = FastAPI(lifespan=lifespan)
+```
+
+The application serves requests while the lifespan is paused at `yield`.
+When it shuts down, the `finally` block stops the service manager, and then
+the `async with` block closes the pool. Keep that order. The subscribers and
+the broker use the pool until they've been cancelled, and a distributed
+broker removes its subscribers from the `subscribers` table as it stops.
+
+The example leaves out error handling to stay short. Add it as shown in
+[Run the broker as a service](#run-the-broker-as-a-service), because a bare
+`PollingService` stops at the first exception.
+
+Register the broker and the polling services as `BACKGROUND` services, the
+default. `start` waits for `FOREGROUND` services to finish, so with a
+foreground broker the lifespan never reaches `yield` and the application
+never starts serving.
+
+Don't call `stop_on` here. The web server handles `SIGINT` and `SIGTERM`
+and runs the end of the lifespan when it shuts down. The manager can only
+be stopped once, so a stop from `stop_on` and the stop in `finally` clash.
+See
+[Stopping on signals](/event.store/guides/services-and-error-handling/#stopping-on-signals).

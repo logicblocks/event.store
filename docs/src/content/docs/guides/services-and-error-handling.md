@@ -146,8 +146,14 @@ database connection pool, must be used from the loop that created them.
 `start()` starts every registered service. `stop()` cancels every running
 service, on every thread, waits for them to finish and shuts down the
 threads. A manager is used once: you can't start it again after stopping
-it. The separate threads are daemon threads, so they don't keep the process
-alive if your event loop exits without calling `stop()`.
+it.
+
+The separate threads are daemon threads, so they don't keep the process
+alive once your event loop exits. If it exits without calling `stop()`,
+for example after a bare `asyncio.run(manager.start())`, the services on
+those threads aren't cancelled, and their `finally` blocks and other
+clean-up don't run. To keep them running, keep your event loop running,
+and use `async with` or call `stop()` to shut them down cleanly.
 
 `ServiceManager` is also an async context manager. It starts on entry and
 stops on exit, including when the body raises:
@@ -476,8 +482,7 @@ handler.
 - [`ExitErrorHandler`](/event.store/reference/processing/#logicblocks.event.processing.ExitErrorHandler)
   exits the process. `exit_code_factory(exception)` gives the exit code,
   which defaults to 1. Under a `ServiceManager` this works in every
-  isolation mode: the `SystemExit` is raised from the event loop that
-  called `start()`.
+  isolation mode (see [Fatal exceptions](#fatal-exceptions)).
 - [`TypeMappingErrorHandler`](/event.store/reference/processing/#logicblocks.event.processing.TypeMappingErrorHandler)
   picks one of the above based on the exception's type. See
   [Handling errors by type](#handling-errors-by-type).
@@ -590,14 +595,13 @@ To exit on errors, prefer a `TypeMappingErrorHandler` that maps
 `Exception` to exit, as in the last part of the example. Cancellation then
 falls through to the default handler, which raises it.
 
-:::caution
-`SystemExit` only ends the process when the service runs on the main
-thread. A service on a `SHARED_THREAD` or `DEDICATED_THREAD` that decides
-to exit stops that thread's event loop instead. The process keeps
-running, the service's future holds the `SystemExit`, and
-`ServiceManager.stop()` no longer returns. Use exit decisions only for
-`MAIN_THREAD` services.
-:::
+An exit decision ends the process whatever the service's isolation mode. A
+`SystemExit` raised on a `SHARED_THREAD` or `DEDICATED_THREAD` event loop,
+by the service or by a task or callback it started, is raised again from
+the event loop that called `start()`. The service's future also holds the
+`SystemExit` when the service itself raised it. Under `async with`, the
+manager then stops, cancelling the other services, before the process
+exits.
 
 ### Handling errors by type
 

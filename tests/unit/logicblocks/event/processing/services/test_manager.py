@@ -8,7 +8,7 @@ import time
 from asyncio import CancelledError
 from collections.abc import Mapping
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import pytest
@@ -909,21 +909,25 @@ class TestServiceManagerCancellation:
         assert service_cancelled
 
 
+type Lifecycle = Literal["start", "context"]
+type ExitSource = Literal["service", "child-task", "callback"]
+
+
 class TestServiceManagerExit:
     @pytest.mark.parametrize(
         "execution_mode", [ExecutionMode.FOREGROUND, ExecutionMode.BACKGROUND]
     )
-    @pytest.mark.parametrize(
-        "isolation_mode",
-        [IsolationMode.SHARED_THREAD, IsolationMode.DEDICATED_THREAD],
-    )
-    def test_exit_from_service_on_isolated_thread_exits_event_loop_with_exit_code(
+    @pytest.mark.parametrize("isolation_mode", list(IsolationMode))
+    def test_exit_from_service_exits_event_loop_with_exit_code_after_stopping(
         self, execution_mode: ExecutionMode, isolation_mode: IsolationMode
     ):
+        stopped = False
+
         async def fail():
             raise RuntimeError("Service failed")
 
         async def run_manager():
+            nonlocal stopped
             manager = ServiceManager()
             manager.register(
                 ErrorHandlingService(
@@ -937,37 +941,70 @@ class TestServiceManagerExit:
             )
             try:
                 await manager.start()
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(5)
             finally:
-                await asyncio.wait_for(manager.stop(), timeout=0.5)
+                await asyncio.wait_for(manager.stop(), timeout=5)
+                stopped = True
 
         with pytest.raises(SystemExit) as exit_info:
             asyncio.run(run_manager())
 
-        assert exit_info.value.code == 3
+        assert (exit_info.value.code, stopped) == (3, True)
 
     @pytest.mark.parametrize("lifecycle", ["start", "context"])
     @pytest.mark.parametrize(
-        "isolation_mode",
-        [IsolationMode.SHARED_THREAD, IsolationMode.DEDICATED_THREAD],
+        "execution_mode", [ExecutionMode.FOREGROUND, ExecutionMode.BACKGROUND]
     )
-    def test_exit_from_service_on_isolated_thread_exits_process_with_exit_code(
-        self, isolation_mode: IsolationMode, lifecycle: str
+    @pytest.mark.parametrize("isolation_mode", list(IsolationMode))
+    def test_exit_from_service_exits_process_with_exit_code(
+        self,
+        isolation_mode: IsolationMode,
+        execution_mode: ExecutionMode,
+        lifecycle: Lifecycle,
     ):
-        process = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                EXITING_SERVICE_PROGRAM,
-                isolation_mode.name,
-                lifecycle,
-            ],
-            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
-            capture_output=True,
-            timeout=10,
+        process = run_exiting_service_program(
+            isolation_mode, execution_mode, lifecycle, "service"
         )
 
-        assert process.returncode == 3
+        assert process.returncode == 3, process.stderr
+
+    @pytest.mark.parametrize("lifecycle", ["start", "context"])
+    @pytest.mark.parametrize("exit_source", ["child-task", "callback"])
+    @pytest.mark.parametrize("isolation_mode", list(IsolationMode))
+    def test_exit_from_service_loop_exits_process_with_exit_code(
+        self,
+        isolation_mode: IsolationMode,
+        exit_source: ExitSource,
+        lifecycle: Lifecycle,
+    ):
+        process = run_exiting_service_program(
+            isolation_mode, ExecutionMode.BACKGROUND, lifecycle, exit_source
+        )
+
+        assert process.returncode == 3, process.stderr
+
+
+def run_exiting_service_program(
+    isolation_mode: IsolationMode,
+    execution_mode: ExecutionMode,
+    lifecycle: Lifecycle,
+    exit_source: ExitSource,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            EXITING_SERVICE_PROGRAM,
+            isolation_mode.name,
+            execution_mode.name,
+            lifecycle,
+            exit_source,
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
 
 
 EXITING_SERVICE_PROGRAM = """
@@ -977,6 +1014,7 @@ import sys
 from logicblocks.event.processing import (
     CallableService,
     ErrorHandlingService,
+    ExecutionMode,
     ExitErrorHandler,
     IsolationMode,
     ServiceManager,
@@ -987,20 +1025,53 @@ async def fail():
     raise RuntimeError("Service failed")
 
 
-async def main(isolation_mode, lifecycle):
+async def exit_with_code():
+    sys.exit(3)
+
+
+child_tasks = []
+
+
+async def exit_from_child_task():
+    child_tasks.append(asyncio.create_task(exit_with_code()))
+    await asyncio.Event().wait()
+
+
+async def exit_from_callback():
+    asyncio.get_running_loop().call_soon(sys.exit, 3)
+    await asyncio.Event().wait()
+
+
+def make_service(exit_source):
+    match exit_source:
+        case "service":
+            return ErrorHandlingService(
+                CallableService(fail),
+                error_handler=ExitErrorHandler(exit_code_factory=lambda _: 3),
+            )
+        case "child-task":
+            return CallableService(exit_from_child_task)
+        case "callback":
+            return CallableService(exit_from_callback)
+        case _:
+            raise ValueError(f"Unknown exit source: {exit_source}")
+
+
+async def main(isolation_mode, execution_mode, lifecycle, exit_source):
     manager = ServiceManager().register(
-        ErrorHandlingService(
-            CallableService(fail),
-            error_handler=ExitErrorHandler(exit_code_factory=lambda _: 3),
-        ),
+        make_service(exit_source),
         isolation_mode=IsolationMode[isolation_mode],
+        execution_mode=ExecutionMode[execution_mode],
     )
-    if lifecycle == "context":
-        async with manager:
+    match lifecycle:
+        case "start":
+            await manager.start()
             await asyncio.Event().wait()
-    else:
-        await manager.start()
-        await asyncio.Event().wait()
+        case "context":
+            async with manager:
+                await asyncio.Event().wait()
+        case _:
+            raise ValueError(f"Unknown lifecycle: {lifecycle}")
 
 
 asyncio.run(main(*sys.argv[1:]))

@@ -149,26 +149,30 @@ class MainThreadServiceExecutor(ServiceExecutor):
         return self
 
 
-def _raise_exit(future: Future[Any]):
-    if not future.cancelled() and isinstance(
-        exception := future.exception(), SystemExit
-    ):
-        raise exception
+def _raise(exception: BaseException):
+    raise exception
 
 
 class IsolatedThreadServiceExecutor(ServiceExecutor):
-    """Runs services on an event loop in a separate thread."""
+    """Runs services on an event loop in a separate thread.
+
+    A `SystemExit` raised on that loop is raised again on the caller's loop,
+    as it would be for a service on the caller's loop.
+    """
 
     def __init__(self):
         self._loop = uvloop.new_event_loop()
+        self._caller_loop: asyncio.AbstractEventLoop | None = None
+        self._stopping = threading.Event()
         # Daemon, so that a loop that was never stopped can't keep the
         # process alive after the caller's loop has exited.
         self._thread = threading.Thread(
-            target=self._start_event_loop, daemon=True
+            target=self._run_event_loop, daemon=True
         )
 
     @override
     async def start(self) -> Self:
+        self._caller_loop = asyncio.get_running_loop()
         self._thread.start()
         return self
 
@@ -176,13 +180,11 @@ class IsolatedThreadServiceExecutor(ServiceExecutor):
     async def schedule[R = Any](
         self, definition: ServiceDefinition[R]
     ) -> Future[R]:
-        future = asyncio.wrap_future(
+        return asyncio.wrap_future(
             asyncio.run_coroutine_threadsafe(
                 definition.coroutine(), self._loop
             )
         )
-        future.add_done_callback(_raise_exit)
-        return future
 
     @override
     async def stop(self) -> Self:
@@ -191,21 +193,32 @@ class IsolatedThreadServiceExecutor(ServiceExecutor):
                 self._shutdown_services(), self._loop
             )
         )
+        self._stopping.set()
         self._loop.call_soon_threadsafe(self._loop.stop)
-        while self._loop.is_running():
-            await asyncio.sleep(0)
+        await asyncio.to_thread(self._thread.join)
         self._loop.close()
-        self._thread.join()
         return self
 
-    def _start_event_loop(self):
+    def _run_event_loop(self):
         asyncio.set_event_loop(self._loop)
         while True:
-            # A service's SystemExit escapes run_forever. It reaches the
-            # caller's loop through the service's future, so keep running.
-            with suppress(SystemExit):
+            try:
                 self._loop.run_forever()
+            except SystemExit as exception:
+                # The exit escaped run_forever, possibly taking a pending
+                # stop request with it, so stop only if one was made.
+                self._forward_to_caller(exception)
+                if self._stopping.is_set():
+                    return
+            else:
                 return
+
+    def _forward_to_caller(self, exception: SystemExit):
+        if self._caller_loop is None:
+            return
+        # The caller's loop is already closed if the process is exiting.
+        with suppress(RuntimeError):
+            self._caller_loop.call_soon_threadsafe(_raise, exception)
 
     async def _shutdown_services(self):
         service_tasks = [

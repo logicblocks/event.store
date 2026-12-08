@@ -597,6 +597,186 @@ class TestTypeMappingErrorHandler:
         assert callback_invoked == {"called": True, "exception": exception}
 
 
+class TestErrorHandlerTypeMappingsWithOmittedOptionalKeys:
+    def test_exits_with_default_exit_code_when_only_types_provided(self):
+        class TestException(Exception):
+            pass
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                exit_fatally={"types": [TestException]}
+            )
+        )
+
+        assert handler.handle(
+            TestException()
+        ) == ErrorHandlerDecision.exit_fatally(exit_code=1)
+
+    def test_exits_with_factory_exit_code_when_callback_omitted(self):
+        class TestException(Exception):
+            pass
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                exit_fatally={
+                    "types": [TestException],
+                    "exit_code_factory": lambda _: 10,
+                }
+            )
+        )
+
+        assert handler.handle(
+            TestException()
+        ) == ErrorHandlerDecision.exit_fatally(exit_code=10)
+
+    def test_exits_with_default_exit_code_when_exit_code_factory_omitted(
+        self,
+    ):
+        class TestException(Exception):
+            pass
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                exit_fatally={
+                    "types": [TestException],
+                    "callback": lambda _: None,
+                }
+            )
+        )
+
+        assert handler.handle(
+            TestException()
+        ) == ErrorHandlerDecision.exit_fatally(exit_code=1)
+
+    def test_raises_handled_exception_when_only_types_provided(self):
+        class TestException(Exception):
+            pass
+
+        exception = TestException()
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                raise_exception={"types": [TestException]}
+            ),
+            default_error_handler=RetryErrorHandler(),
+        )
+
+        assert handler.handle(
+            exception
+        ) == ErrorHandlerDecision.raise_exception(exception)
+
+    def test_raises_factory_exception_when_callback_omitted(self):
+        class TestException(Exception):
+            pass
+
+        raised_exception = ValueError("Oops!")
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                raise_exception={
+                    "types": [TestException],
+                    "exception_factory": lambda _: raised_exception,
+                }
+            ),
+            default_error_handler=RetryErrorHandler(),
+        )
+
+        assert handler.handle(
+            TestException()
+        ) == ErrorHandlerDecision.raise_exception(raised_exception)
+
+    def test_raises_handled_exception_when_exception_factory_omitted(self):
+        class TestException(Exception):
+            pass
+
+        exception = TestException()
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                raise_exception={
+                    "types": [TestException],
+                    "callback": lambda _: None,
+                }
+            ),
+            default_error_handler=RetryErrorHandler(),
+        )
+
+        assert handler.handle(
+            exception
+        ) == ErrorHandlerDecision.raise_exception(exception)
+
+    def test_continues_with_value_when_callback_omitted(self):
+        class TestException(Exception):
+            pass
+
+        handler = TypeMappingErrorHandler[str](
+            type_mappings=error_handler_type_mappings(
+                continue_execution={
+                    "types": [TestException],
+                    "value_factory": lambda _: "failed",
+                }
+            )
+        )
+
+        assert handler.handle(
+            TestException()
+        ) == ErrorHandlerDecision.continue_execution(value="failed")
+
+    def test_retries_immediately_when_only_types_provided(self):
+        class TestException(Exception):
+            pass
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                retry_execution={"types": [TestException]}
+            )
+        )
+
+        assert (
+            handler.handle(TestException())
+            == ErrorHandlerDecision.retry_execution()
+        )
+
+    def test_retries_with_wait_time_when_callback_omitted(self):
+        class TestException(Exception):
+            pass
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                retry_execution={
+                    "types": [TestException],
+                    "retry_strategy": ConstantRetryStrategy(
+                        time=timedelta(seconds=2)
+                    ),
+                }
+            )
+        )
+
+        assert handler.handle(
+            TestException()
+        ) == ErrorHandlerDecision.retry_execution(
+            wait_before_retry=timedelta(seconds=2)
+        )
+
+    def test_retries_immediately_when_retry_strategy_omitted(self):
+        class TestException(Exception):
+            pass
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                retry_execution={
+                    "types": [TestException],
+                    "callback": lambda _: None,
+                }
+            )
+        )
+
+        assert (
+            handler.handle(TestException())
+            == ErrorHandlerDecision.retry_execution()
+        )
+
+
 class ExceptionThrowingService(Service[int]):
     __test__ = False
 

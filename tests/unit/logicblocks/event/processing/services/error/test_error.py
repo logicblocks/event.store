@@ -1,6 +1,7 @@
 import warnings
 from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
@@ -635,18 +636,22 @@ class TestErrorHandlerTypeMappingsWithOmittedOptionalKeys:
         class TestException(Exception):
             pass
 
+        exception = TestException()
+        handled: list[BaseException] = []
+
         handler = TypeMappingErrorHandler(
             type_mappings=error_handler_type_mappings(
                 exit_fatally={
                     "types": [TestException],
-                    "callback": lambda _: None,
+                    "callback": handled.append,
                 }
             )
         )
 
-        assert handler.handle(
-            TestException()
-        ) == ErrorHandlerDecision.exit_fatally(exit_code=1)
+        decision = handler.handle(exception)
+
+        assert decision == ErrorHandlerDecision.exit_fatally(exit_code=1)
+        assert handled == [exception]
 
     def test_raises_handled_exception_when_only_types_provided(self):
         class TestException(Exception):
@@ -690,20 +695,22 @@ class TestErrorHandlerTypeMappingsWithOmittedOptionalKeys:
             pass
 
         exception = TestException()
+        handled: list[BaseException] = []
 
         handler = TypeMappingErrorHandler(
             type_mappings=error_handler_type_mappings(
                 raise_exception={
                     "types": [TestException],
-                    "callback": lambda _: None,
+                    "callback": handled.append,
                 }
             ),
             default_error_handler=RetryErrorHandler(),
         )
 
-        assert handler.handle(
-            exception
-        ) == ErrorHandlerDecision.raise_exception(exception)
+        decision = handler.handle(exception)
+
+        assert decision == ErrorHandlerDecision.raise_exception(exception)
+        assert handled == [exception]
 
     def test_continues_with_value_when_callback_omitted(self):
         class TestException(Exception):
@@ -762,12 +769,35 @@ class TestErrorHandlerTypeMappingsWithOmittedOptionalKeys:
         class TestException(Exception):
             pass
 
+        exception = TestException()
+        handled: list[BaseException] = []
+
         handler = TypeMappingErrorHandler(
             type_mappings=error_handler_type_mappings(
                 retry_execution={
                     "types": [TestException],
-                    "callback": lambda _: None,
+                    "callback": handled.append,
                 }
+            )
+        )
+
+        decision = handler.handle(exception)
+
+        assert decision == ErrorHandlerDecision.retry_execution()
+        assert handled == [exception]
+
+    def test_retries_immediately_when_callback_is_none(self):
+        class TestException(Exception):
+            pass
+
+        untyped_type_mapping: Any = {
+            "types": [TestException],
+            "callback": None,
+        }
+
+        handler = TypeMappingErrorHandler(
+            type_mappings=error_handler_type_mappings(
+                retry_execution=untyped_type_mapping
             )
         )
 

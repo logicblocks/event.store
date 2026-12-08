@@ -96,33 +96,10 @@ class TypeMappingsDict[T](TypedDict, total=False):
     retry_execution: RetryExecutionTypeMappingValue
 
 
-def resolve_exception_types(
-    type_mapping_value: Sequence[type[BaseException]] | TypeMappingDict | None,
-) -> Sequence[type[BaseException]]:
-    if isinstance(type_mapping_value, Sequence):
-        return type_mapping_value
-    elif type_mapping_value is None:
-        return []
-    else:
-        return type_mapping_value["types"]
-
-
 def resolve_callback(
-    type_mapping_value: Sequence[type[BaseException]] | TypeMappingDict | None,
-):
-    if isinstance(type_mapping_value, Sequence) or type_mapping_value is None:
-        return _no_op_callback
-    return type_mapping_value.get("callback", _no_op_callback)
-
-
-def resolve_retry_strategy(
-    type_mapping_value: Sequence[type[BaseException]]
-    | RetryExecutionTypeMappingDict
-    | None,
-) -> RetryStrategy | None:
-    if isinstance(type_mapping_value, Sequence) or type_mapping_value is None:
-        return None
-    return type_mapping_value.get("retry_strategy")
+    type_mapping: TypeMappingDict,
+) -> Callable[[BaseException], None]:
+    return type_mapping.get("callback") or _no_op_callback
 
 
 def resolve_exit_fatally_type_mapping_dict(
@@ -130,25 +107,17 @@ def resolve_exit_fatally_type_mapping_dict(
 ) -> ExitFatallyTypeMappingDict | None:
     if type_mapping_value is None:
         return None
-
-    types = resolve_exception_types(type_mapping_value)
-    callback = resolve_callback(type_mapping_value)
-
     if isinstance(type_mapping_value, Sequence):
-        exit_code_factory: Callable[[BaseException], int] = (
-            default_exit_code_factory
-        )
-    else:
-        exit_code_factory: Callable[[BaseException], int] = (
-            type_mapping_value.get(
-                "exit_code_factory", default_exit_code_factory
-            )
+        type_mapping_value = ExitFatallyTypeMappingDict(
+            types=type_mapping_value
         )
 
     return ExitFatallyTypeMappingDict(
-        types=types,
-        callback=callback,
-        exit_code_factory=exit_code_factory,
+        types=type_mapping_value["types"],
+        callback=resolve_callback(type_mapping_value),
+        exit_code_factory=type_mapping_value.get(
+            "exit_code_factory", default_exit_code_factory
+        ),
     )
 
 
@@ -157,25 +126,17 @@ def resolve_raise_exception_type_mapping_dict(
 ) -> RaiseExceptionTypeMappingDict | None:
     if type_mapping_value is None:
         return None
-
-    types = resolve_exception_types(type_mapping_value)
-    callback = resolve_callback(type_mapping_value)
-
     if isinstance(type_mapping_value, Sequence):
-        exception_factory: Callable[[BaseException], BaseException] = (
-            default_exception_factory
-        )
-    else:
-        exception_factory: Callable[[BaseException], BaseException] = (
-            type_mapping_value.get(
-                "exception_factory", default_exception_factory
-            )
+        type_mapping_value = RaiseExceptionTypeMappingDict(
+            types=type_mapping_value
         )
 
     return RaiseExceptionTypeMappingDict(
-        types=types,
-        exception_factory=exception_factory,
-        callback=callback,
+        types=type_mapping_value["types"],
+        callback=resolve_callback(type_mapping_value),
+        exception_factory=type_mapping_value.get(
+            "exception_factory", default_exception_factory
+        ),
     )
 
 
@@ -185,14 +146,10 @@ def resolve_continue_execution_type_mapping_dict[T](
     if type_mapping_value is None:
         return None
 
-    types = resolve_exception_types(type_mapping_value)
-    callback = resolve_callback(type_mapping_value)
-    value_factory = type_mapping_value["value_factory"]
-
     return ContinueExecutionTypeMappingDict[T](
-        types=types,
-        callback=callback,
-        value_factory=value_factory,
+        types=type_mapping_value["types"],
+        callback=resolve_callback(type_mapping_value),
+        value_factory=type_mapping_value["value_factory"],
     )
 
 
@@ -201,11 +158,15 @@ def resolve_retry_execution_type_mapping_dict(
 ) -> RetryExecutionTypeMappingDict | None:
     if type_mapping_value is None:
         return None
+    if isinstance(type_mapping_value, Sequence):
+        type_mapping_value = RetryExecutionTypeMappingDict(
+            types=type_mapping_value
+        )
 
     return RetryExecutionTypeMappingDict(
-        types=resolve_exception_types(type_mapping_value),
+        types=type_mapping_value["types"],
         callback=resolve_callback(type_mapping_value),
-        retry_strategy=resolve_retry_strategy(type_mapping_value),
+        retry_strategy=type_mapping_value.get("retry_strategy"),
     )
 
 
@@ -304,7 +265,12 @@ def error_handler_type_mappings[T](
     Each argument is either a sequence of exception types, using the
     default behaviour for that kind of handling, or a mapping produced by
     the corresponding `*_type_mapping` function, except
-    `continue_execution`, which must be a mapping. If an exception type
+    `continue_execution`, which must be a mapping. A plain dict with the
+    same keys also works. Only `types`, and `value_factory` for
+    `continue_execution`, are required. An omitted or `None` `callback`
+    does nothing, an omitted `exit_code_factory` exits with code 1, an
+    omitted `exception_factory` raises the handled exception and an omitted
+    `retry_strategy` retries immediately. If an exception type
     appears under more than one argument, `retry_execution` takes
     precedence, then `continue_execution`, `raise_exception` and finally
     `exit_fatally`.

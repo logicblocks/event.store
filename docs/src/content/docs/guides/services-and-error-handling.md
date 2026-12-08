@@ -616,8 +616,14 @@ the default behaviour, or the result of the matching helper:
 - [`continue_execution_type_mapping(types, value_factory, callback=...)`](/event.store/reference/processing/#logicblocks.event.processing.continue_execution_type_mapping)
 - [`retry_execution_type_mapping(types, callback=..., retry_strategy=...)`](/event.store/reference/processing/#logicblocks.event.processing.retry_execution_type_mapping)
 
-`continue_execution` has no default value to continue with, so it only
-accepts the helper's result. Each helper's `callback` is called with the
+A plain dict with the same keys works too, such as
+`{"types": [TimeoutError], "callback": log}`. Only `types`, and
+`value_factory` for `continue_execution`, are required. Omitted keys
+behave as they do for a list of types: no callback, exit code 1, raising
+the handled exception, and retrying immediately.
+
+`continue_execution` has no default value to continue with, so it needs
+a `value_factory`. Each helper's `callback` is called with the
 exception before the handler runs, which is a good place to log it. If the
 same type appears under more than one argument, the later argument in the
 order above wins.

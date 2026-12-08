@@ -1,9 +1,9 @@
 import asyncio
+import functools
 import threading
 from abc import ABC, abstractmethod
 from asyncio import Future, Task
 from collections.abc import Mapping, Sequence
-from functools import partial
 from types import TracebackType
 from typing import Any, Self, override
 from uuid import uuid4
@@ -359,7 +359,9 @@ class ServiceManager:
         self, state: ExecutableManagedServiceState[Any]
     ):
         fut = await self._service_executor.schedule(state)
-        fut.add_done_callback(partial(self._log_service_failure, state))
+        fut.add_done_callback(
+            functools.partial(self._log_service_failure, state)
+        )
         state.register_future(fut)
         return fut
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from urllib.parse import quote
 
 
 @dataclass(frozen=True)
@@ -54,11 +55,14 @@ class ConnectionSettings:
     def to_connection_string(self) -> str:
         """Build a `postgresql://` connection URI from these settings.
 
-        The user and password are included without URL encoding.
+        The user and password are percent-encoded, so they may contain
+        characters such as `@`, `/`, `:` and `%`.
 
         Returns:
             the connection URI, including the password.
         """
-        userspec = f"{self.user}:{self.password}"
+        user = quote(self.user, safe="")
+        password = quote(self.password, safe="")
+        userspec = f"{user}:{password}"
         hostspec = f"{self.host}:{self.port}"
         return f"postgresql://{userspec}@{hostspec}/{self.dbname}"

@@ -1,3 +1,4 @@
+import asyncio
 import warnings
 from collections.abc import Callable
 from datetime import timedelta
@@ -943,6 +944,73 @@ class TestErrorHandlingServiceWithAlternativeRetryDecision:
         assert result == "done"
         assert call_count == 3
         assert sleep_calls == [1.0, 1.0]
+
+
+class FailsWhenCancelledService(Service[int]):
+    __test__ = False
+
+    def __init__(self, started: asyncio.Event, release: asyncio.Event):
+        self._started = started
+        self._release = release
+
+    async def execute(self) -> int:
+        self._started.set()
+        try:
+            await self._release.wait()
+        except asyncio.CancelledError:
+            raise RuntimeError("Cleanup failed.")
+        return 0
+
+
+class TaskGroupFailsWhenCancelledService(Service[int]):
+    __test__ = False
+
+    def __init__(self, started: asyncio.Event, release: asyncio.Event):
+        self._child = FailsWhenCancelledService(started, release)
+
+    async def execute(self) -> int:
+        async with asyncio.TaskGroup() as task_group:
+            task_group.create_task(self._child.execute())
+        return 0
+
+
+class TestErrorHandlingServiceCancellation:
+    @staticmethod
+    async def cancel_and_await(
+        service_factory: Callable[
+            [asyncio.Event, asyncio.Event], Service[int]
+        ],
+    ) -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        service = ErrorHandlingService(
+            service=service_factory(started, release),
+            error_handler=RetryErrorHandler(),
+        )
+
+        task = asyncio.create_task(service.execute())
+        await started.wait()
+        task.cancel()
+
+        # Shield so a hang surfaces as TimeoutError; release so a retrying
+        # task can finish rather than outlive the test.
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=1)
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_raises_cancelled_error_when_exception_raised_while_cancelling(
+        self,
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await self.cancel_and_await(FailsWhenCancelledService)
+
+    async def test_raises_cancelled_error_when_task_group_raises_exception_group_while_cancelling(
+        self,
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await self.cancel_and_await(TaskGroupFailsWhenCancelledService)
 
 
 class TestErrorHandlingServiceRepr:

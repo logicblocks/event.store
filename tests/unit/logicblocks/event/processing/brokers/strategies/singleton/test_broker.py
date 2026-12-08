@@ -73,7 +73,7 @@ class SingletonEventBrokerParams[E: Event](TypedDict):
 
 def make_event_broker_with_mocked_dependencies(
     error_handler: ErrorHandler[NoneType] | None = None,
-    distribution_interval: timedelta = timedelta(milliseconds=10),
+    distribution_interval: timedelta | None = timedelta(milliseconds=10),
 ):
     node_id = data.random_node_id()
 
@@ -86,8 +86,10 @@ def make_event_broker_with_mocked_dependencies(
         "event_subscriber_store": event_subscriber_store,
         "event_source_factory": event_source_factory,
         "logger": logger,
-        "distribution_interval": distribution_interval,
     }
+
+    if distribution_interval is not None:
+        kwargs["distribution_interval"] = distribution_interval
 
     if error_handler is not None:
         kwargs["error_handler"] = error_handler
@@ -247,6 +249,31 @@ class TestSingletonEventBrokerLogging:
             assert startup_event.context == {
                 "node": node_id,
                 "distribution_interval_seconds": 5.0,
+            }
+
+    async def test_logs_default_distribution_interval_of_sixty_seconds_when_starting(
+        self,
+    ):
+        context = make_event_broker_with_mocked_dependencies(
+            distribution_interval=None,
+        )
+        node_id = context.node_id
+        broker = context.broker
+        logger = context.logger
+
+        task = asyncio.create_task(broker.execute())
+
+        async with task_shutdown(task):
+            await assert_status_eventually(broker, ProcessStatus.RUNNING)
+
+            startup_event = logger.find_event(
+                "event.processing.broker.starting"
+            )
+
+            assert startup_event is not None
+            assert startup_event.context == {
+                "node": node_id,
+                "distribution_interval_seconds": 60.0,
             }
 
     async def test_logs_when_running(self):

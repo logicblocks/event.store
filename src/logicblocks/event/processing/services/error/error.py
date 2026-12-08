@@ -28,6 +28,10 @@ from .error_handler_decision import (
 from .retry_strategy import RetryStrategy
 
 
+def _no_op_callback(_: BaseException) -> None:
+    pass
+
+
 class ErrorHandlingDefinition[T]:
     """Pairs an error handler with a callback invoked before handling.
 
@@ -39,7 +43,7 @@ class ErrorHandlingDefinition[T]:
     def __init__(
         self,
         handler: ErrorHandler[T],
-        callback: Callable[[BaseException], None] = lambda _: None,
+        callback: Callable[[BaseException], None] = _no_op_callback,
     ):
         self.handler = handler
         self.callback = callback
@@ -107,8 +111,8 @@ def resolve_callback(
     type_mapping_value: Sequence[type[BaseException]] | TypeMappingDict | None,
 ):
     if isinstance(type_mapping_value, Sequence) or type_mapping_value is None:
-        return lambda _: None
-    return type_mapping_value["callback"]
+        return _no_op_callback
+    return type_mapping_value.get("callback", _no_op_callback)
 
 
 def resolve_retry_strategy(
@@ -130,14 +134,16 @@ def resolve_exit_fatally_type_mapping_dict(
     types = resolve_exception_types(type_mapping_value)
     callback = resolve_callback(type_mapping_value)
 
-    if isinstance(type_mapping_value, Sequence) or type_mapping_value is None:
+    if isinstance(type_mapping_value, Sequence):
         exit_code_factory: Callable[[BaseException], int] = (
             default_exit_code_factory
         )
     else:
-        exit_code_factory: Callable[[BaseException], int] = type_mapping_value[
-            "exit_code_factory"
-        ]
+        exit_code_factory: Callable[[BaseException], int] = (
+            type_mapping_value.get(
+                "exit_code_factory", default_exit_code_factory
+            )
+        )
 
     return ExitFatallyTypeMappingDict(
         types=types,
@@ -155,13 +161,15 @@ def resolve_raise_exception_type_mapping_dict(
     types = resolve_exception_types(type_mapping_value)
     callback = resolve_callback(type_mapping_value)
 
-    if isinstance(type_mapping_value, Sequence) or type_mapping_value is None:
+    if isinstance(type_mapping_value, Sequence):
         exception_factory: Callable[[BaseException], BaseException] = (
             default_exception_factory
         )
     else:
         exception_factory: Callable[[BaseException], BaseException] = (
-            type_mapping_value["exception_factory"]
+            type_mapping_value.get(
+                "exception_factory", default_exception_factory
+            )
         )
 
     return RaiseExceptionTypeMappingDict(
@@ -341,7 +349,7 @@ def exit_fatally_type_mapping(
     return ExitFatallyTypeMappingDict(
         types=types,
         exit_code_factory=exit_code_factory,
-        callback=callback if callback is not None else lambda _: None,
+        callback=callback if callback is not None else _no_op_callback,
     )
 
 
@@ -366,7 +374,7 @@ def raise_exception_type_mapping(
     return RaiseExceptionTypeMappingDict(
         types=types,
         exception_factory=exception_factory,
-        callback=callback if callback is not None else lambda _: None,
+        callback=callback if callback is not None else _no_op_callback,
     )
 
 
@@ -390,7 +398,7 @@ def continue_execution_type_mapping[T](
     return ContinueExecutionTypeMappingDict[T](
         types=types,
         value_factory=value_factory,
-        callback=callback if callback is not None else lambda _: None,
+        callback=callback if callback is not None else _no_op_callback,
     )
 
 
@@ -414,7 +422,7 @@ def retry_execution_type_mapping(
     """
     return RetryExecutionTypeMappingDict(
         types=types,
-        callback=callback if callback is not None else lambda _: None,
+        callback=callback if callback is not None else _no_op_callback,
         retry_strategy=retry_strategy,
     )
 

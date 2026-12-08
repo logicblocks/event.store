@@ -143,11 +143,14 @@ node starts, the observer has read nothing yet, so every source already
 allocated to its subscribers counts as new.
 
 For a subscriber made with `make_subscriber`, `accept` creates a consumer
-and a consumer state store for the source, and `withdraw` discards them.
-When a source comes back to a subscriber, the new store loads the latest
-saved state, so the subscriber resumes from progress saved on other nodes
-in the meantime. The subscriber only reads events when its `consume_all`
-method is called, so the source is consumed at the next poll.
+for the source, with its own
+[`EventConsumerStateStore`](/event.store/reference/processing/#logicblocks.event.processing.EventConsumerStateStore)
+to track progress through it, and `withdraw` discards both. Progress not
+saved before the withdraw is discarded, so those events are processed
+again. When a source comes back to a subscriber, the new store loads the
+latest saved state, so the subscriber resumes from progress saved on other
+nodes in the meantime. The subscriber only reads events when its
+`consume_all` method is called, so the source is consumed at the next poll.
 
 ## Heartbeats and health
 

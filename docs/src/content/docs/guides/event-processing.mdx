@@ -260,16 +260,20 @@ A save happens when the number of unsaved events reaches
 `save_state_after_consumption=True`, a save also happens at the end of each
 `consume_all` call that processed events. The write requires the stream to
 be at the position the store last saw, so if two writers save to the same
-stream, the later one fails with an
+stream, the later one usually fails with an
 [`UnmetWriteConditionError`](/event.store/reference/store/#logicblocks.event.store.UnmetWriteConditionError)
-instead of overwriting the other.
+instead of overwriting the other. The exception is a store that found no
+saved state when it loaded. Until its first save, it has no position to
+check against, so it checks against the latest position at the time of
+saving. That first save can overwrite state another writer saved in the
+meantime.
 
 When `consume_all` runs, the subscriber loads the latest state, from memory
 or else from the stream, and reads only events after the recorded sequence
 number. So a restarted process carries on where the last save left off,
 provided it uses the same state category. Events processed after the last
-save are processed again after a crash. Make processors safe to repeat
-where you can.
+save are processed again after a crash, or after the source is withdrawn
+from the subscriber. Make processors safe to repeat where you can.
 
 Because the state stream is always called `default`, give each subscriber
 group its own state category. Two groups that share a state category write

@@ -116,13 +116,15 @@ asyncio.run(main())
 
 The `repr` of `ConnectionSettings` masks the password, so it is safe to log.
 
+`ConnectionSettings` percent-encodes the user and password when it builds the
+`postgresql://` URI, so they can contain characters such as `@`, `/`, `:` or
+`%`.
+
 :::caution
-`ConnectionSettings` builds a `postgresql://` URI without URL-encoding the
-user or password. Credentials that contain characters such as `@`, `/` or `%`
-produce a URI that fails to parse or points at the wrong host. To avoid this
-for the storage adapters, create the pool yourself from a connection string
-built with `psycopg.conninfo.make_conninfo`. The Postgres lock manager, which
-the distributed event broker uses, only accepts `ConnectionSettings`.
+Pass the user and password as they are. If you percent-encode them yourself,
+they are encoded twice and authentication fails. The host and database name
+are not encoded, so they must not contain characters such as `/`, `?`, `#` or
+`%`.
 :::
 
 ### From a connection pool

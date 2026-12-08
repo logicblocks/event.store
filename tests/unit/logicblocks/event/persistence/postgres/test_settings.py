@@ -40,7 +40,7 @@ class TestPostgresConnectionSettings:
 
     @pytest.mark.parametrize(
         "special_characters",
-        ["@", "/", ":", "%", "#", "?", " ", "@/:%#? "],
+        ["@", "/", ":", "%", "#", "?", " ", "+", "é", "@/:%#? +é"],
     )
     def test_generates_connection_string_preserving_special_characters_in_credentials(
         self, special_characters

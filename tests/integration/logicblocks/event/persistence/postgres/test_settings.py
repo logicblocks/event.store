@@ -19,24 +19,25 @@ special_user = "special@/:%#? user"
 special_password = "special@/:%#? password"
 
 
+drop_role_query = sql.SQL("DROP ROLE IF EXISTS {0}").format(
+    sql.Identifier(special_user)
+)
+create_role_query = sql.SQL("CREATE ROLE {0} WITH LOGIN PASSWORD {1}").format(
+    sql.Identifier(special_user), sql.Literal(special_password)
+)
+
+
 @pytest_asyncio.fixture
 async def role_with_special_credentials() -> AsyncIterator[None]:
     async with connection_pool(admin_connection_settings) as pool:
         async with pool.connection() as connection:
-            await connection.execute(
-                sql.SQL("CREATE ROLE {0} WITH LOGIN PASSWORD {1}").format(
-                    sql.Identifier(special_user), sql.Literal(special_password)
-                )
-            )
+            await connection.execute(drop_role_query)
+            await connection.execute(create_role_query)
         try:
             yield
         finally:
             async with pool.connection() as connection:
-                await connection.execute(
-                    sql.SQL("DROP ROLE IF EXISTS {0}").format(
-                        sql.Identifier(special_user)
-                    )
-                )
+                await connection.execute(drop_role_query)
 
 
 class TestPostgresConnectionSettings:

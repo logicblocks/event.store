@@ -452,7 +452,7 @@ if you need it sooner.
 
 The singleton broker doesn't use the `subscribers` or `subscriptions`
 tables, and doesn't take `connection_settings`: passing it is deprecated and
-raises a `DeprecationWarning`. With Postgres storage, it uses the connection
+emits a `DeprecationWarning`. With Postgres storage, it uses the connection
 pool only to build the default `adapter`.
 
 ## Run the broker as a service

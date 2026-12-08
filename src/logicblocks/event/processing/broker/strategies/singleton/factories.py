@@ -1,7 +1,9 @@
+import functools
 import warnings
+from collections.abc import Callable
+from pathlib import Path
 from types import NoneType
-from typing import Any, overload
-from warnings import deprecated
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
@@ -15,6 +17,7 @@ from logicblocks.event.store import (
 from logicblocks.event.types import StoredEvent
 
 from ....services import ErrorHandler, RetryErrorHandler
+from ... import base as broker_base
 from ...base import EventBroker
 from .builder import (
     SingletonEventBrokerBuilder,
@@ -89,44 +92,51 @@ def make_in_memory_singleton_event_broker(
     )
 
 
-CONNECTION_SETTINGS_DEPRECATION_MESSAGE = (
+_CONNECTION_SETTINGS_DEPRECATION_MESSAGE = (
     "'connection_settings' is unused by the singleton event broker; omit it"
 )
 
-
-def warn_connection_settings_deprecated() -> None:
-    """Warn at the call site of the public factory that calls this."""
-    warnings.warn(
-        CONNECTION_SETTINGS_DEPRECATION_MESSAGE,
-        DeprecationWarning,
-        stacklevel=3,
-    )
+_BROKER_PACKAGE_PATH = str(Path(broker_base.__file__).parent)
 
 
-@overload
+def _is_legacy_connection_settings(value: object) -> bool:
+    return value is None or isinstance(value, ConnectionSettings)
+
+
+def _accepts_deprecated_connection_settings[**P, R](
+    factory: Callable[P, R],
+) -> Callable[P, R]:
+    """Warn when `connection_settings` is passed, by keyword or in its
+    legacy second positional slot, dropping it from the positional
+    arguments so the rest bind as they did before it became optional."""
+
+    @functools.wraps(factory)
+    def wrapper(*args: Any, **kwargs: Any) -> R:
+        passed_positionally = len(args) > 1 and _is_legacy_connection_settings(
+            args[1]
+        )
+        if passed_positionally:
+            args = (args[0], *args[2:])
+        if passed_positionally or "connection_settings" in kwargs:
+            warnings.warn(
+                _CONNECTION_SETTINGS_DEPRECATION_MESSAGE,
+                DeprecationWarning,
+                skip_file_prefixes=(_BROKER_PACKAGE_PATH,),
+            )
+        return cast(Callable[..., R], factory)(*args, **kwargs)
+
+    return cast(Callable[P, R], wrapper)
+
+
+@_accepts_deprecated_connection_settings
 def make_postgres_singleton_event_broker(
     node_id: str,
     connection_pool: AsyncConnectionPool[AsyncConnection],
     settings: SingletonEventBrokerSettings,
     adapter: EventStorageAdapter | None = None,
     error_handler: ErrorHandler[NoneType] = RetryErrorHandler(),
-) -> EventBroker[StoredEvent]: ...
-
-
-@overload
-@deprecated(CONNECTION_SETTINGS_DEPRECATION_MESSAGE)
-def make_postgres_singleton_event_broker(
-    node_id: str,
-    connection_settings: ConnectionSettings,
-    connection_pool: AsyncConnectionPool[AsyncConnection],
-    settings: SingletonEventBrokerSettings,
-    adapter: EventStorageAdapter | None = None,
-    error_handler: ErrorHandler[NoneType] = RetryErrorHandler(),
-) -> EventBroker[StoredEvent]: ...
-
-
-def make_postgres_singleton_event_broker(
-    node_id: str, *args: Any, **kwargs: Any
+    *,
+    connection_settings: ConnectionSettings | None = None,
 ) -> EventBroker[StoredEvent]:
     """Construct a singleton event broker backed by Postgres.
 
@@ -138,30 +148,13 @@ def make_postgres_singleton_event_broker(
             Defaults to a `PostgresEventStorageAdapter` on
             `connection_pool`.
         error_handler: The handler for errors raised during execution.
-        connection_settings: Deprecated and unused; omit it. Accepted by
-            keyword or as the first argument after `node_id`, emitting a
-            `DeprecationWarning`.
+        connection_settings: Deprecated and unused; omit it. Passing it,
+            by keyword or as the second positional argument as before it
+            became optional, emits a `DeprecationWarning`.
 
     Returns:
         the constructed event broker.
     """
-    if "connection_settings" in kwargs:
-        warn_connection_settings_deprecated()
-        del kwargs["connection_settings"]
-    elif args and isinstance(args[0], ConnectionSettings):
-        warn_connection_settings_deprecated()
-        args = args[1:]
-
-    return _make_postgres_singleton_event_broker(node_id, *args, **kwargs)
-
-
-def _make_postgres_singleton_event_broker(
-    node_id: str,
-    connection_pool: AsyncConnectionPool[AsyncConnection],
-    settings: SingletonEventBrokerSettings,
-    adapter: EventStorageAdapter | None = None,
-    error_handler: ErrorHandler[NoneType] = RetryErrorHandler(),
-) -> EventBroker[StoredEvent]:
     return (
         PostgresSingletonEventBrokerBuilder(node_id)
         .prepare(connection_pool, adapter)

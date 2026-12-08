@@ -2,10 +2,13 @@ import warnings
 from datetime import timedelta
 from uuid import uuid4
 
-from psycopg import AsyncConnection
-from psycopg_pool import AsyncConnectionPool
+from logicblocks.event.testsupport.broker_factories import (
+    SINGLETON_CONNECTION_SETTINGS_DEPRECATION_MESSAGE,
+    fake_connection_settings,
+    summarise_warnings,
+    unopened_connection_pool,
+)
 
-from logicblocks.event.persistence.postgres import ConnectionSettings
 from logicblocks.event.processing import (
     EventBrokerStorageType,
     EventBrokerType,
@@ -17,33 +20,6 @@ from logicblocks.event.processing.broker.factories import (
     SingletonEventBrokerTypeType,
 )
 from logicblocks.event.store.adapters import InMemoryEventStorageAdapter
-
-CONNECTION_SETTINGS_DEPRECATION_MESSAGE = (
-    "'connection_settings' is unused by the singleton event broker; omit it"
-)
-
-connection_settings = ConnectionSettings(
-    host="fake",
-    port=1234,
-    dbname="db",
-    user="user",
-    password="supersecret",
-)
-
-
-def make_connection_pool() -> AsyncConnectionPool[AsyncConnection]:
-    return AsyncConnectionPool[AsyncConnection](
-        connection_settings.to_connection_string(), open=False
-    )
-
-
-def summarise(
-    caught: list[warnings.WarningMessage],
-) -> list[tuple[type[Warning], str, str]]:
-    return [
-        (warning.category, str(warning.message), warning.filename)
-        for warning in caught
-    ]
 
 
 def do_stuff(broker_type: SingletonEventBrokerTypeType):
@@ -72,7 +48,7 @@ class TestEventBrokerFactories:
             broker_type=EventBrokerType.Singleton,
             storage_type=EventBrokerStorageType.Postgres,
             settings=SingletonEventBrokerSettings(),
-            connection_pool=make_connection_pool(),
+            connection_pool=unopened_connection_pool(),
         )
 
         assert isinstance(broker, SingletonEventBroker)
@@ -87,10 +63,10 @@ class TestEventBrokerFactories:
                 broker_type=EventBrokerType.Singleton,
                 storage_type=EventBrokerStorageType.Postgres,
                 settings=SingletonEventBrokerSettings(),
-                connection_pool=make_connection_pool(),
+                connection_pool=unopened_connection_pool(),
             )
 
-        assert summarise(caught) == []
+        assert summarise_warnings(caught) == []
 
     def test_make_event_broker_makes_singleton_postgres_broker_with_connection_settings_for_backwards_compatibility(
         self,
@@ -102,8 +78,8 @@ class TestEventBrokerFactories:
                 broker_type=EventBrokerType.Singleton,
                 storage_type=EventBrokerStorageType.Postgres,
                 settings=SingletonEventBrokerSettings(),
-                connection_settings=connection_settings,
-                connection_pool=make_connection_pool(),
+                connection_settings=fake_connection_settings,
+                connection_pool=unopened_connection_pool(),
             )
 
         assert isinstance(broker, SingletonEventBroker)
@@ -118,14 +94,14 @@ class TestEventBrokerFactories:
                 broker_type=EventBrokerType.Singleton,
                 storage_type=EventBrokerStorageType.Postgres,
                 settings=SingletonEventBrokerSettings(),
-                connection_settings=connection_settings,
-                connection_pool=make_connection_pool(),
+                connection_settings=fake_connection_settings,
+                connection_pool=unopened_connection_pool(),
             )
 
-        assert summarise(caught) == [
+        assert summarise_warnings(caught) == [
             (
                 DeprecationWarning,
-                CONNECTION_SETTINGS_DEPRECATION_MESSAGE,
+                SINGLETON_CONNECTION_SETTINGS_DEPRECATION_MESSAGE,
                 __file__,
             )
         ]

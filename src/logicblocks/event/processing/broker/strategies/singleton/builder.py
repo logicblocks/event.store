@@ -21,7 +21,7 @@ class SingletonEventBrokerSettings:
 
     Attributes:
         distribution_interval: The time to wait between rounds of passing
-            event sources to subscribers.
+            event sources to subscribers. Defaults to 60 seconds.
     """
 
     distribution_interval: timedelta = DEFAULT_DISTRIBUTION_INTERVAL

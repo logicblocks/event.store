@@ -374,7 +374,7 @@ The distributed broker:
 The singleton broker with Postgres storage keeps no state in the database. It
 reads events through a `PostgresEventStorageAdapter` on the pool, unless you
 pass your own `adapter`. It doesn't take `connection_settings`: passing it
-is deprecated and raises a `DeprecationWarning`.
+is deprecated and emits a `DeprecationWarning`.
 
 See [the event processing guide](/event.store/guides/event-processing/) for
 subscribers, event processors and running the broker.

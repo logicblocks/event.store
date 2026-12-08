@@ -22,10 +22,6 @@ from .strategies import (
     make_postgres_distributed_event_broker,
     make_postgres_singleton_event_broker,
 )
-from .strategies.singleton.factories import (
-    CONNECTION_SETTINGS_DEPRECATION_MESSAGE,
-    warn_connection_settings_deprecated,
-)
 
 
 class EventBrokerType(ABC):
@@ -108,10 +104,7 @@ class PostgresSingletonBrokerParams(TypedDict):
     settings: SingletonEventBrokerSettings
     adapter: NotRequired[EventStorageAdapter | None]
     error_handler: NotRequired[ErrorHandler[NoneType]]
-
-
-class LegacyPostgresSingletonBrokerParams(PostgresSingletonBrokerParams):
-    connection_settings: ConnectionSettings
+    connection_settings: NotRequired[ConnectionSettings]
 
 
 class CombinedBrokerParams(TypedDict, total=False):
@@ -155,16 +148,6 @@ def make_event_broker(
     broker_type: SingletonEventBrokerTypeType,
     storage_type: PostgresEventBrokerStorageTypeType,
     **kwargs: Unpack[PostgresSingletonBrokerParams],
-) -> EventBroker[StoredEvent]: ...
-
-
-@overload
-@deprecated(CONNECTION_SETTINGS_DEPRECATION_MESSAGE)
-def make_event_broker(
-    node_id: str,
-    broker_type: SingletonEventBrokerTypeType,
-    storage_type: PostgresEventBrokerStorageTypeType,
-    **kwargs: Unpack[LegacyPostgresSingletonBrokerParams],
 ) -> EventBroker[StoredEvent]: ...
 
 
@@ -224,9 +207,6 @@ def make_event_broker(
                 node_id, **cast(InMemorySingletonBrokerParams, kwargs)
             )
         case EventBrokerType.Singleton, EventBrokerStorageType.Postgres:
-            if "connection_settings" in kwargs:
-                warn_connection_settings_deprecated()
-                del kwargs["connection_settings"]
             return make_postgres_singleton_event_broker(
                 node_id, **cast(PostgresSingletonBrokerParams, kwargs)
             )

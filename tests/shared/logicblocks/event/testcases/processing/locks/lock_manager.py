@@ -123,11 +123,20 @@ class LockManagerCases:
 
             return await asyncio.wait_for(
                 wait_for_inner_lock(),
-                timeout=(timeout * 5).total_seconds(),
+                timeout=(timeout + timedelta(seconds=5)).total_seconds(),
             )
 
     async def test_wait_to_obtain_lock_and_timeout_after_whole_seconds(self):
         timeout = timedelta(seconds=1)
+
+        inner_lock = await self._wait_for_contended_lock(timeout)
+
+        assert inner_lock.timed_out is True
+
+    async def test_wait_to_obtain_lock_and_timeout_after_sub_millisecond(
+        self,
+    ):
+        timeout = timedelta(microseconds=100)
 
         inner_lock = await self._wait_for_contended_lock(timeout)
 

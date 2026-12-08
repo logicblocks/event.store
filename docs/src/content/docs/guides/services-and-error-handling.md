@@ -146,7 +146,8 @@ database connection pool, must be used from the loop that created them.
 `start()` starts every registered service. `stop()` cancels every running
 service, on every thread, waits for them to finish and shuts down the
 threads. A manager is used once: you can't start it again after stopping
-it.
+it. The separate threads are daemon threads, so they don't keep the process
+alive if your event loop exits without calling `stop()`.
 
 `ServiceManager` is also an async context manager. It starts on entry and
 stops on exit, including when the body raises:
@@ -474,7 +475,9 @@ handler.
   immediately, with no limit. See [Retry strategies](#retry-strategies).
 - [`ExitErrorHandler`](/event.store/reference/processing/#logicblocks.event.processing.ExitErrorHandler)
   exits the process. `exit_code_factory(exception)` gives the exit code,
-  which defaults to 1.
+  which defaults to 1. Under a `ServiceManager` this works in every
+  isolation mode: the `SystemExit` is raised from the event loop that
+  called `start()`.
 - [`TypeMappingErrorHandler`](/event.store/reference/processing/#logicblocks.event.processing.TypeMappingErrorHandler)
   picks one of the above based on the exception's type. See
   [Handling errors by type](#handling-errors-by-type).

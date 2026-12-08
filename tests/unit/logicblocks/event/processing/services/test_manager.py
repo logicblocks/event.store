@@ -1,6 +1,7 @@
 import asyncio
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -944,6 +945,66 @@ class TestServiceManagerExit:
             asyncio.run(run_manager())
 
         assert exit_info.value.code == 3
+
+    @pytest.mark.parametrize("lifecycle", ["start", "context"])
+    @pytest.mark.parametrize(
+        "isolation_mode",
+        [IsolationMode.SHARED_THREAD, IsolationMode.DEDICATED_THREAD],
+    )
+    def test_exit_from_service_on_isolated_thread_exits_process_with_exit_code(
+        self, isolation_mode: IsolationMode, lifecycle: str
+    ):
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                EXITING_SERVICE_PROGRAM,
+                isolation_mode.name,
+                lifecycle,
+            ],
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+            capture_output=True,
+            timeout=10,
+        )
+
+        assert process.returncode == 3
+
+
+EXITING_SERVICE_PROGRAM = """
+import asyncio
+import sys
+
+from logicblocks.event.processing import (
+    CallableService,
+    ErrorHandlingService,
+    ExitErrorHandler,
+    IsolationMode,
+    ServiceManager,
+)
+
+
+async def fail():
+    raise RuntimeError("Service failed")
+
+
+async def main(isolation_mode, lifecycle):
+    manager = ServiceManager().register(
+        ErrorHandlingService(
+            CallableService(fail),
+            error_handler=ExitErrorHandler(exit_code_factory=lambda _: 3),
+        ),
+        isolation_mode=IsolationMode[isolation_mode],
+    )
+    if lifecycle == "context":
+        async with manager:
+            await asyncio.Event().wait()
+    else:
+        await manager.start()
+        await asyncio.Event().wait()
+
+
+asyncio.run(main(*sys.argv[1:]))
+"""
 
 
 @contextmanager

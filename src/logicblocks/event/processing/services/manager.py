@@ -3,6 +3,7 @@ import threading
 from abc import ABC, abstractmethod
 from asyncio import Future, Task
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from types import TracebackType
 from typing import Any, Self, override
 from uuid import uuid4
@@ -148,12 +149,23 @@ class MainThreadServiceExecutor(ServiceExecutor):
         return self
 
 
+def _raise_exit(future: Future[Any]):
+    if not future.cancelled() and isinstance(
+        exception := future.exception(), SystemExit
+    ):
+        raise exception
+
+
 class IsolatedThreadServiceExecutor(ServiceExecutor):
     """Runs services on an event loop in a separate thread."""
 
     def __init__(self):
         self._loop = uvloop.new_event_loop()
-        self._thread = threading.Thread(target=self._start_event_loop)
+        # Daemon, so that a loop that was never stopped can't keep the
+        # process alive after the caller's loop has exited.
+        self._thread = threading.Thread(
+            target=self._start_event_loop, daemon=True
+        )
 
     @override
     async def start(self) -> Self:
@@ -164,11 +176,13 @@ class IsolatedThreadServiceExecutor(ServiceExecutor):
     async def schedule[R = Any](
         self, definition: ServiceDefinition[R]
     ) -> Future[R]:
-        return asyncio.wrap_future(
+        future = asyncio.wrap_future(
             asyncio.run_coroutine_threadsafe(
                 definition.coroutine(), self._loop
             )
         )
+        future.add_done_callback(_raise_exit)
+        return future
 
     @override
     async def stop(self) -> Self:
@@ -186,7 +200,12 @@ class IsolatedThreadServiceExecutor(ServiceExecutor):
 
     def _start_event_loop(self):
         asyncio.set_event_loop(self._loop)
-        self._loop.run_forever()
+        while True:
+            # A service's SystemExit escapes run_forever. It reaches the
+            # caller's loop through the service's future, so keep running.
+            with suppress(SystemExit):
+                self._loop.run_forever()
+                return
 
     async def _shutdown_services(self):
         service_tasks = [

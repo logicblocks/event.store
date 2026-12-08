@@ -19,7 +19,10 @@ from logicblocks.event.processing import (
     StatusTrackingService,
 )
 from logicblocks.event.processing.services import (
+    CallableService,
+    ErrorHandlingService,
     ExecutionMode,
+    ExitErrorHandler,
     IsolationMode,
     ManagedServiceState,
 )
@@ -903,6 +906,44 @@ class TestServiceManagerCancellation:
         await manager.stop()
 
         assert service_cancelled
+
+
+class TestServiceManagerExit:
+    @pytest.mark.parametrize(
+        "execution_mode", [ExecutionMode.FOREGROUND, ExecutionMode.BACKGROUND]
+    )
+    @pytest.mark.parametrize(
+        "isolation_mode",
+        [IsolationMode.SHARED_THREAD, IsolationMode.DEDICATED_THREAD],
+    )
+    def test_exit_from_service_on_isolated_thread_exits_event_loop_with_exit_code(
+        self, execution_mode: ExecutionMode, isolation_mode: IsolationMode
+    ):
+        async def fail():
+            raise RuntimeError("Service failed")
+
+        async def run_manager():
+            manager = ServiceManager()
+            manager.register(
+                ErrorHandlingService(
+                    CallableService(fail),
+                    error_handler=ExitErrorHandler(
+                        exit_code_factory=lambda _: 3
+                    ),
+                ),
+                execution_mode=execution_mode,
+                isolation_mode=isolation_mode,
+            )
+            try:
+                await manager.start()
+                await asyncio.sleep(0.5)
+            finally:
+                await asyncio.wait_for(manager.stop(), timeout=0.5)
+
+        with pytest.raises(SystemExit) as exit_info:
+            asyncio.run(run_manager())
+
+        assert exit_info.value.code == 3
 
 
 @contextmanager

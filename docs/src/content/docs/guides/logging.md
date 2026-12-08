@@ -18,6 +18,7 @@ Each part of the library gets its logger with `structlog.get_logger(name)`:
 | `logicblocks.event.projection` | `ProjectionStore` |
 | `logicblocks.event.processing.broker` | the singleton and distributed event brokers |
 | `logicblocks.event.processing.consumers` | `EventSourceConsumer` and `EventSubscriptionConsumer` |
+| `logicblocks.event.processing.services` | `ServiceManager` |
 
 The name only shows up if your logger factory uses it, for example when you
 [route structlog through standard library logging](#routing-through-standard-library-logging).
@@ -96,6 +97,14 @@ include the traceback.
 | `event.consumer.source.consuming-event` | debug | about to process an event, with its summary |
 | `event.consumer.source.completed-consume` | debug | finished, with counts of consumed and processed events |
 | `event.consumer.source.processor-failed` | error | an event processor raised, with the traceback |
+
+### Services
+
+| Event | Level | When |
+| --- | --- | --- |
+| `event.processing.service-manager.service-failed` | error | a service registered with a `ServiceManager` raised, with the `service` name and the traceback |
+
+A service cancelled by `stop()` isn't logged as failed.
 
 ## Levels
 
@@ -300,7 +309,8 @@ part of the library:
 - `EventSourceConsumer`, `EventSubscriptionConsumer`, `make_subscriber` and
   `make_event_store_subscriber`;
 - the broker classes, such as `SingletonEventBroker` and the distributed
-  broker's coordinator, observer and subscriber manager.
+  broker's coordinator, observer and subscriber manager;
+- `ServiceManager`, as the keyword argument `logger=`.
 
 The `make_event_broker` family of factory functions doesn't take a logger, so
 brokers made with them use `logicblocks.event.processing.broker`.

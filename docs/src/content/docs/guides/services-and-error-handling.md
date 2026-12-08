@@ -122,7 +122,10 @@ controls whether `start()` waits for a service:
 
 `start()` doesn't raise if a `FOREGROUND` service fails. The exception is
 kept on that service's future instead (see
-[Inspecting services](#inspecting-services)).
+[Inspecting services](#inspecting-services)). Whatever its execution mode,
+a service that fails is also logged as
+`event.processing.service-manager.service-failed` (see
+[Logging](/event.store/guides/logging/#services)).
 
 ### Isolation modes
 

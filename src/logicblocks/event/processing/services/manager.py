@@ -8,12 +8,14 @@ from typing import Any, Self, override
 from uuid import uuid4
 
 import uvloop
+from structlog.types import FilteringBoundLogger
 
 from ..process import (
     HasProcessStatus,
     ProcessStatus,
 )
 from .deferred_future import DeferredFuture
+from .logger import default_logger
 from .types import (
     ExecutionMode,
     IsolationMode,
@@ -249,10 +251,14 @@ class ServiceManager:
     Services are registered with an execution mode and an isolation mode,
     and are all scheduled when the manager starts. The manager can be used
     as an asynchronous context manager, starting on entry and stopping on
-    exit.
+    exit. Any service that fails is logged as an error.
+
+    Args:
+        logger: The logger to use.
     """
 
-    def __init__(self):
+    def __init__(self, *, logger: FilteringBoundLogger = default_logger):
+        self._logger = logger
         self._service_states: dict[
             str, ExecutableManagedServiceState[Any]
         ] = {}
@@ -348,15 +354,29 @@ class ServiceManager:
         self, state: ExecutableManagedServiceState[Any]
     ):
         fut = await self._service_executor.schedule(state)
+        fut.add_done_callback(
+            lambda done: self._log_service_failure(state.name, done)
+        )
         state.register_future(fut)
         return fut
+
+    def _log_service_failure(self, name: str, fut: Future[Any]):
+        if fut.cancelled() or (exception := fut.exception()) is None:
+            return
+
+        self._logger.error(
+            "event.processing.service-manager.service-failed",
+            service=name,
+            exc_info=exception,
+        )
 
     async def start(self) -> Self:
         """Start all registered services.
 
         Waits until all `FOREGROUND` services have finished; exceptions they
-        raise are not propagated but are available via each service's
-        future. `BACKGROUND` services continue running after this returns.
+        raise are not propagated but are logged and available via each
+        service's future. `BACKGROUND` services continue running after this
+        returns.
 
         Returns:
             this manager.

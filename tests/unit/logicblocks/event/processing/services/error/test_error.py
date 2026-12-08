@@ -946,27 +946,30 @@ class TestErrorHandlingServiceWithAlternativeRetryDecision:
         assert sleep_calls == [1.0, 1.0]
 
 
-class FailsWhenCancelledService(Service[int]):
+class BlocksUntilCancelledService(Service[int]):
     __test__ = False
 
-    def __init__(self, started: asyncio.Event, release: asyncio.Event):
-        self._started = started
-        self._release = release
+    def __init__(self, on_cancel: BaseException | None = None):
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self._on_cancel = on_cancel
 
     async def execute(self) -> int:
-        self._started.set()
+        self.started.set()
         try:
-            await self._release.wait()
+            await self.release.wait()
         except asyncio.CancelledError:
-            raise RuntimeError("Cleanup failed.")
+            if self._on_cancel is None:
+                raise
+            raise self._on_cancel
         return 0
 
 
-class TaskGroupFailsWhenCancelledService(Service[int]):
+class TaskGroupService(Service[int]):
     __test__ = False
 
-    def __init__(self, started: asyncio.Event, release: asyncio.Event):
-        self._child = FailsWhenCancelledService(started, release)
+    def __init__(self, child: Service[int]):
+        self._child = child
 
     async def execute(self) -> int:
         async with asyncio.TaskGroup() as task_group:
@@ -974,43 +977,173 @@ class TaskGroupFailsWhenCancelledService(Service[int]):
         return 0
 
 
+class RecordingErrorHandler(ErrorHandler[int]):
+    __test__ = False
+
+    def __init__(self):
+        self.handled: list[BaseException] = []
+
+    def handle(self, exception: BaseException) -> ErrorHandlerDecision[int]:
+        self.handled.append(exception)
+        return ErrorHandlerDecision.raise_exception(exception)
+
+
+async def cancel_and_wait(
+    blocking: BlocksUntilCancelledService,
+    *,
+    service: Service[int] | None = None,
+    error_handler: ErrorHandler[int] | None = None,
+    message: str | None = None,
+) -> asyncio.Task[int]:
+    error_handling_service = ErrorHandlingService(
+        service=service or blocking,
+        error_handler=error_handler or RetryErrorHandler(),
+    )
+
+    task = asyncio.create_task(error_handling_service.execute())
+    await blocking.started.wait()
+    task.cancel(message)
+
+    done, _ = await asyncio.wait({task}, timeout=1)
+    if not done:
+        blocking.release.set()
+        await asyncio.wait({task}, timeout=1)
+        pytest.fail("Service still running 1s after cancellation.")
+
+    return task
+
+
 class TestErrorHandlingServiceCancellation:
-    @staticmethod
-    async def cancel_and_await(
-        service_factory: Callable[
-            [asyncio.Event, asyncio.Event], Service[int]
-        ],
-    ) -> None:
-        started = asyncio.Event()
-        release = asyncio.Event()
-        service = ErrorHandlingService(
-            service=service_factory(started, release),
-            error_handler=RetryErrorHandler(),
-        )
-
-        task = asyncio.create_task(service.execute())
-        await started.wait()
-        task.cancel()
-
-        # Shield so a hang surfaces as TimeoutError; release so a retrying
-        # task can finish rather than outlive the test.
-        try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=1)
-        finally:
-            release.set()
-            await asyncio.gather(task, return_exceptions=True)
-
     async def test_raises_cancelled_error_when_exception_raised_while_cancelling(
         self,
     ):
+        blocking = BlocksUntilCancelledService(
+            on_cancel=RuntimeError("Cleanup failed.")
+        )
+
+        task = await cancel_and_wait(blocking)
+
         with pytest.raises(asyncio.CancelledError):
-            await self.cancel_and_await(FailsWhenCancelledService)
+            await task
 
     async def test_raises_cancelled_error_when_task_group_raises_exception_group_while_cancelling(
         self,
     ):
+        blocking = BlocksUntilCancelledService(
+            on_cancel=RuntimeError("Cleanup failed.")
+        )
+
+        task = await cancel_and_wait(
+            blocking, service=TaskGroupService(blocking)
+        )
+
         with pytest.raises(asyncio.CancelledError):
-            await self.cancel_and_await(TaskGroupFailsWhenCancelledService)
+            await task
+
+    async def test_chains_cancelled_error_from_exception_raised_while_cancelling(
+        self,
+    ):
+        exception = RuntimeError("Cleanup failed.")
+        blocking = BlocksUntilCancelledService(on_cancel=exception)
+
+        task = await cancel_and_wait(blocking)
+
+        with pytest.raises(asyncio.CancelledError) as exc_info:
+            await task
+
+        assert exc_info.value.__cause__ is exception
+
+    async def test_does_not_consult_error_handler_for_exception_raised_while_cancelling(
+        self,
+    ):
+        error_handler = RecordingErrorHandler()
+        blocking = BlocksUntilCancelledService(
+            on_cancel=RuntimeError("Cleanup failed.")
+        )
+
+        task = await cancel_and_wait(blocking, error_handler=error_handler)
+        await asyncio.gather(task, return_exceptions=True)
+
+        assert error_handler.handled == []
+
+    async def test_preserves_cancel_message_when_cancelled(self):
+        blocking = BlocksUntilCancelledService()
+
+        task = await cancel_and_wait(blocking, message="Stopping.")
+
+        with pytest.raises(asyncio.CancelledError) as exc_info:
+            await task
+
+        assert exc_info.value.args == ("Stopping.",)
+
+    async def test_propagates_system_exit_raised_while_cancelling(self):
+        blocking = BlocksUntilCancelledService(on_cancel=SystemExit(3))
+        service = ErrorHandlingService(
+            service=blocking, error_handler=RetryErrorHandler()
+        )
+
+        current_task = asyncio.current_task()
+        assert current_task is not None
+        loop = asyncio.get_running_loop()
+        loop.call_soon(current_task.cancel)
+        safety_release = loop.call_later(1, blocking.release.set)
+
+        try:
+            with pytest.raises(SystemExit):
+                await service.execute()
+        finally:
+            safety_release.cancel()
+            current_task.uncancel()
+
+    async def test_retries_exception_when_earlier_cancellation_was_suppressed(
+        self,
+    ):
+        attempts = 0
+
+        class FailsOnceService(Service[int]):
+            async def execute(self) -> int:
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise RuntimeError("Transient failure.")
+                return 5
+
+        service = ErrorHandlingService(
+            service=FailsOnceService(), error_handler=RetryErrorHandler()
+        )
+
+        current_task = asyncio.current_task()
+        assert current_task is not None
+        current_task.cancel()
+        try:
+            await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            pass
+
+        try:
+            result = await service.execute()
+        finally:
+            current_task.uncancel()
+
+        assert result == 5
+
+    async def test_retries_timeout_raised_inside_service(self):
+        attempts = 0
+
+        class TimesOutOnceService(Service[int]):
+            async def execute(self) -> int:
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    async with asyncio.timeout(0):
+                        await asyncio.sleep(1)
+                return 5
+
+        service = ErrorHandlingService(
+            service=TimesOutOnceService(), error_handler=RetryErrorHandler()
+        )
+
+        assert await service.execute() == 5
 
 
 class TestErrorHandlingServiceRepr:

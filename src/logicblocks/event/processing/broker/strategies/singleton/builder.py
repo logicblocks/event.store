@@ -12,7 +12,7 @@ from ...base import EventBroker
 from ...subscribers import (
     InMemoryEventSubscriberStore,
 )
-from .broker import SingletonEventBroker
+from .broker import DEFAULT_DISTRIBUTION_INTERVAL, SingletonEventBroker
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class SingletonEventBrokerSettings:
             event sources to subscribers.
     """
 
-    distribution_interval: timedelta = timedelta(seconds=60)
+    distribution_interval: timedelta = DEFAULT_DISTRIBUTION_INTERVAL
 
 
 class SingletonEventBrokerDependencies(TypedDict):

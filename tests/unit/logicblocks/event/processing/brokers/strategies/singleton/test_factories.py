@@ -52,7 +52,7 @@ class TestPostgresSingletonEventBrokerBuilder:
 
         builder = PostgresSingletonEventBrokerBuilder(
             data.random_node_id()
-        ).prepare(connection_pool)
+        ).prepare(connection_pool, None)
 
         storage_adapter = builder.event_source_factory.storage_adapter
 

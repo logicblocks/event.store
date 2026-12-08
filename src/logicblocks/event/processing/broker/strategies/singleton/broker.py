@@ -19,6 +19,8 @@ from ...logger import default_logger
 from ...subscribers import EventSubscriberStore
 from ...types import EventSubscriber
 
+DEFAULT_DISTRIBUTION_INTERVAL = timedelta(seconds=60)
+
 
 def log_event_name(event: str) -> str:
     return f"event.processing.broker.{event}"
@@ -42,6 +44,7 @@ class SingletonEventBroker[E: Event](EventBroker[E]):
             Defaults to a `RetryErrorHandler`.
         logger: The logger to use.
         distribution_interval: The time to wait between distribution rounds.
+            Defaults to 60 seconds.
     """
 
     def __init__(
@@ -51,7 +54,7 @@ class SingletonEventBroker[E: Event](EventBroker[E]):
         event_source_factory: EventSourceFactory[E],
         error_handler: ErrorHandler[NoneType] = RetryErrorHandler(),
         logger: FilteringBoundLogger = default_logger,
-        distribution_interval: timedelta = timedelta(seconds=30),
+        distribution_interval: timedelta = DEFAULT_DISTRIBUTION_INTERVAL,
     ):
         self._node_id = node_id
         self._event_subscriber_store = event_subscriber_store

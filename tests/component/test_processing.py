@@ -178,7 +178,6 @@ class TestEventProcessing:
             settings=SingletonEventBrokerSettings(
                 distribution_interval=timedelta(seconds=10)
             ),
-            connection_settings=connection_settings,
             connection_pool=self.connection_pool,
             adapter=adapter,
         )
@@ -238,7 +237,6 @@ class TestEventProcessing:
             settings=SingletonEventBrokerSettings(
                 distribution_interval=timedelta(seconds=10)
             ),
-            connection_settings=connection_settings,
             connection_pool=self.connection_pool,
             adapter=adapter,
         )

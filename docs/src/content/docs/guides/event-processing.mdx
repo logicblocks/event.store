@@ -368,7 +368,7 @@ arguments it needs:
 | Broker type   | Storage type | Required arguments                                          | Optional arguments        |
 | ------------- | ------------ | ----------------------------------------------------------- | ------------------------- |
 | `Singleton`   | `InMemory`   | `settings`, `adapter`                                       | `error_handler`           |
-| `Singleton`   | `Postgres`   | `settings`, `connection_settings`, `connection_pool`        | `adapter`, `error_handler` |
+| `Singleton`   | `Postgres`   | `settings`, `connection_pool`                               | `adapter`, `error_handler` |
 | `Distributed` | `InMemory`   | `settings`, `adapter`                                       | `error_handler`           |
 | `Distributed` | `Postgres`   | `settings`, `connection_settings`, `connection_pool`        | `adapter`, `error_handler` |
 
@@ -451,8 +451,9 @@ the observer each run every 20 seconds. Lower
 if you need it sooner.
 
 The singleton broker doesn't use the `subscribers` or `subscriptions`
-tables, and ignores `connection_settings`. With Postgres storage, it uses
-the connection pool only to build the default `adapter`.
+tables, and doesn't take `connection_settings`: passing it is deprecated and
+raises a `DeprecationWarning`. With Postgres storage, it uses the connection
+pool only to build the default `adapter`.
 
 ## Run the broker as a service
 

@@ -28,6 +28,11 @@ from .error_handler_decision import (
 from .retry_strategy import RetryStrategy
 
 
+def _current_task_is_cancelling() -> bool:
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
+
 class ErrorHandlingDefinition[T]:
     """Pairs an error handler with a callback invoked before handling.
 
@@ -547,6 +552,8 @@ class ErrorHandlingService[T = Any](Service[T]):
             the result of the callable, or the value of a continue decision.
 
         Raises:
+            asyncio.CancelledError: If the current task is being cancelled
+                when the callable raises; the handler is not consulted.
             SystemExit: If the handler decides to exit.
             ValueError: If the handler returns an unknown decision.
         """
@@ -554,6 +561,9 @@ class ErrorHandlingService[T = Any](Service[T]):
             try:
                 return await run()
             except BaseException as exception:
+                if _current_task_is_cancelling():
+                    raise asyncio.CancelledError() from exception
+
                 decision = error_handler.handle(exception)
                 match decision:
                     case RaiseErrorHandlerDecision(exception):

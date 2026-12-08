@@ -90,8 +90,7 @@
 	align-items: center;
 	gap: 0.6rem;
 	padding: 0.45rem 0.65rem;
-	border: 1px solid color-mix(in oklab, var(--kind) 45%, transparent);
-	border-left: 3px solid var(--kind);
+	border: 1px solid color-mix(in oklab, var(--kind) 70%, transparent);
 	border-radius: 0.5rem;
 	background: color-mix(in oklab, var(--kind-bg) 65%, transparent);
 	transition:

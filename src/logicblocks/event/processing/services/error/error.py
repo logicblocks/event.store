@@ -455,9 +455,9 @@ class TypeMappingErrorHandler[T](ErrorHandler[T]):
         return self.default_error_handler.handle(exception)
 
 
-def _current_task_is_cancelling() -> bool:
+def _current_task_cancellation_requests() -> int:
     task = asyncio.current_task()
-    return task is not None and task.cancelling() > 0
+    return 0 if task is None else task.cancelling()
 
 
 @warnings.deprecated("Use composition with ErrorHandlingService instead")
@@ -488,6 +488,12 @@ class ErrorHandlingServiceMixin[T = Any](Service[T], ABC):
 
 class ErrorHandlingService[T = Any](Service[T]):
     """Service that applies an error handler to a wrapped service.
+
+    If the wrapped service raises an `Exception` after the running task was
+    asked to cancel, the handler is not consulted. `asyncio.CancelledError`
+    is raised instead, chained from that exception, so cancellation always
+    completes. Code that suppresses a cancellation should call
+    `Task.uncancel()`, as `asyncio.timeout` and `TaskGroup` do.
 
     Args:
         service: The service to execute. Passing a bare callable is
@@ -552,16 +558,23 @@ class ErrorHandlingService[T = Any](Service[T]):
             the result of the callable, or the value of a continue decision.
 
         Raises:
-            asyncio.CancelledError: If the current task is being cancelled
-                when the callable raises; the handler is not consulted.
+            asyncio.CancelledError: If the callable raises an `Exception`
+                after the current task was asked to cancel during this call.
+                It is chained from that exception and the handler is not
+                consulted.
             SystemExit: If the handler decides to exit.
             ValueError: If the handler returns an unknown decision.
         """
+        cancellation_requests = _current_task_cancellation_requests()
         while True:
             try:
                 return await run()
             except BaseException as exception:
-                if _current_task_is_cancelling():
+                if (
+                    isinstance(exception, Exception)
+                    and _current_task_cancellation_requests()
+                    > cancellation_requests
+                ):
                     raise asyncio.CancelledError() from exception
 
                 decision = error_handler.handle(exception)

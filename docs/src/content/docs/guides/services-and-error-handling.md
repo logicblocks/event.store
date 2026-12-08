@@ -587,6 +587,20 @@ To exit on errors, prefer a `TypeMappingErrorHandler` that maps
 `Exception` to exit, as in the last part of the example. Cancellation then
 falls through to the default handler, which raises it.
 
+A service can also raise an ordinary exception while it is being
+cancelled, for example when clean-up code fails or a `TaskGroup` child
+raises on cancellation and the group raises an `ExceptionGroup`. Retrying
+that would undo the cancellation, so `ErrorHandlingService` doesn't pass it
+to the handler. If the running task was asked to cancel during the call,
+any `Exception` the service raises becomes an `asyncio.CancelledError`,
+chained from the original so it still shows in tracebacks. Handlers,
+exception and value factories, and type-mapping callbacks don't run for
+it. Exceptions that don't subclass `Exception`, including the
+`asyncio.CancelledError` itself, still reach the handler as described
+above. Only cancellations requested during the call count. An earlier
+cancellation that was suppressed without calling `Task.uncancel()` doesn't
+switch off error handling.
+
 :::caution
 `SystemExit` only ends the process when the service runs on the main
 thread. A service on a `SHARED_THREAD` or `DEDICATED_THREAD` that decides

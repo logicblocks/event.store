@@ -24,6 +24,10 @@ class ErrorHandler[T](ABC):
     def handle(self, exception: BaseException) -> ErrorHandlerDecision[T]:
         """Decide how to respond to the given exception.
 
+        `ErrorHandlingService` does not call this for an `Exception` raised
+        after its task was asked to cancel; it raises
+        `asyncio.CancelledError` instead.
+
         Args:
             exception: The exception to handle.
 
@@ -83,7 +87,9 @@ class ContinueErrorHandler[T](ErrorHandler[T]):
     """Error handler that decides to continue, returning a value.
 
     Exceptions that are not `Exception` subclasses, such as
-    `asyncio.CancelledError`, are raised instead.
+    `asyncio.CancelledError`, are raised instead. `ErrorHandlingService`
+    does not consult it for an `Exception` raised after its task was asked
+    to cancel.
 
     Args:
         value_factory: Returns the value to continue with for an exception.
@@ -108,7 +114,9 @@ class RetryErrorHandler(ErrorHandler[Any]):
     """Error handler that decides to retry the failed execution.
 
     Exceptions that are not `Exception` subclasses, such as
-    `asyncio.CancelledError`, are raised instead.
+    `asyncio.CancelledError`, are raised instead. `ErrorHandlingService`
+    does not consult it for an `Exception` raised after its task was asked
+    to cancel.
 
     Args:
         retry_strategy: Decides how to retry for each exception. If `None`,

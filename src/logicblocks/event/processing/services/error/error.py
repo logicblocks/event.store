@@ -28,11 +28,6 @@ from .error_handler_decision import (
 from .retry_strategy import RetryStrategy
 
 
-def _current_task_is_cancelling() -> bool:
-    task = asyncio.current_task()
-    return task is not None and task.cancelling() > 0
-
-
 class ErrorHandlingDefinition[T]:
     """Pairs an error handler with a callback invoked before handling.
 
@@ -458,6 +453,11 @@ class TypeMappingErrorHandler[T](ErrorHandler[T]):
                 return handler.handle(exception)
 
         return self.default_error_handler.handle(exception)
+
+
+def _current_task_is_cancelling() -> bool:
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 @warnings.deprecated("Use composition with ErrorHandlingService instead")

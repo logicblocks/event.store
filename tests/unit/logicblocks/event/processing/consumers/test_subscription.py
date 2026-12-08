@@ -5,16 +5,20 @@ from pytest_unordered import unordered
 from logicblocks.event.processing import (
     EventBroker,
     EventConsumer,
+    EventConsumerState,
+    EventCount,
+    EventProcessor,
     EventSubscriber,
     EventSubscriptionConsumer,
+    make_event_store_subscriber,
 )
 from logicblocks.event.sources import EventSource
 from logicblocks.event.store import (
     EventStore,
     InMemoryEventStorageAdapter,
 )
-from logicblocks.event.testing import data
-from logicblocks.event.types import CategoryIdentifier
+from logicblocks.event.testing import NewEventBuilder, data
+from logicblocks.event.types import CategoryIdentifier, StoredEvent
 
 
 class CapturingEventConsumer(EventConsumer):
@@ -34,6 +38,14 @@ class CapturingEventConsumerFactory:
         consumer = CapturingEventConsumer(source)
         self.consumers.append(consumer)
         return consumer
+
+
+class CapturingEventProcessor(EventProcessor):
+    def __init__(self):
+        self.processed_events: list[StoredEvent] = []
+
+    async def process_event(self, event: StoredEvent):
+        self.processed_events.append(event)
 
 
 class CapturingEventBroker(EventBroker):
@@ -544,3 +556,175 @@ class TestEventSubscriptionConsumer:
                 },
             ]
         )
+
+
+class TestEventStoreSubscriberReacceptance:
+    async def test_resumes_from_checkpoint_advanced_elsewhere_when_source_reaccepted(
+        self,
+    ):
+        event_store = EventStore(adapter=InMemoryEventStorageAdapter())
+        category_name = data.random_event_category_name()
+        source = event_store.category(category=category_name)
+        stream = event_store.stream(
+            category=category_name, stream=data.random_event_stream_name()
+        )
+        subscriber_state_category = event_store.category(
+            category=data.random_event_category_name()
+        )
+        subscriber_group = data.random_subscriber_group()
+
+        processor = CapturingEventProcessor()
+        subscriber = make_event_store_subscriber(
+            subscriber_group=subscriber_group,
+            subscription_request=CategoryIdentifier(category=category_name),
+            subscriber_state_category=subscriber_state_category,
+            event_processor=processor,
+            save_state_after_consumption=False,
+        )
+        other_subscriber = make_event_store_subscriber(
+            subscriber_group=subscriber_group,
+            subscription_request=CategoryIdentifier(category=category_name),
+            subscriber_state_category=subscriber_state_category,
+            event_processor=CapturingEventProcessor(),
+        )
+
+        initial_events = await stream.publish(
+            events=[NewEventBuilder().build(), NewEventBuilder().build()]
+        )
+        await subscriber.accept(source)
+        await subscriber.consume_all()
+        await subscriber.withdraw(source)
+
+        await stream.publish(
+            events=[NewEventBuilder().build(), NewEventBuilder().build()]
+        )
+        await other_subscriber.accept(source)
+        await other_subscriber.consume_all()
+        await other_subscriber.withdraw(source)
+
+        subsequent_events = await stream.publish(
+            events=[NewEventBuilder().build()]
+        )
+        await subscriber.accept(source)
+        await subscriber.consume_all()
+
+        assert processor.processed_events == [
+            *initial_events,
+            *subsequent_events,
+        ]
+
+    async def test_saves_state_when_source_reaccepted_after_checkpoint_advanced_elsewhere(
+        self,
+    ):
+        event_store = EventStore(adapter=InMemoryEventStorageAdapter())
+        category_name = data.random_event_category_name()
+        source = event_store.category(category=category_name)
+        stream = event_store.stream(
+            category=category_name, stream=data.random_event_stream_name()
+        )
+        subscriber_state_category = event_store.category(
+            category=data.random_event_category_name()
+        )
+        subscriber_group = data.random_subscriber_group()
+
+        subscriber = make_event_store_subscriber(
+            subscriber_group=subscriber_group,
+            subscription_request=CategoryIdentifier(category=category_name),
+            subscriber_state_category=subscriber_state_category,
+            event_processor=CapturingEventProcessor(),
+        )
+        other_subscriber = make_event_store_subscriber(
+            subscriber_group=subscriber_group,
+            subscription_request=CategoryIdentifier(category=category_name),
+            subscriber_state_category=subscriber_state_category,
+            event_processor=CapturingEventProcessor(),
+        )
+
+        await stream.publish(events=[NewEventBuilder().build()])
+        await subscriber.accept(source)
+        await subscriber.consume_all()
+        await subscriber.withdraw(source)
+
+        await stream.publish(events=[NewEventBuilder().build()])
+        await other_subscriber.accept(source)
+        await other_subscriber.consume_all()
+        await other_subscriber.withdraw(source)
+
+        latest_events = await stream.publish(
+            events=[NewEventBuilder().build()]
+        )
+        await subscriber.accept(source)
+        await subscriber.consume_all()
+
+        latest_state_event = await subscriber_state_category.stream(
+            stream="default"
+        ).latest()
+
+        assert latest_state_event is not None
+        assert EventConsumerState.deserialise(
+            latest_state_event.payload
+        ) == EventConsumerState(
+            state={"last_sequence_number": latest_events[0].sequence_number}
+        )
+
+    async def test_does_not_regress_checkpoint_advanced_elsewhere_when_source_reaccepted(
+        self,
+    ):
+        event_store = EventStore(adapter=InMemoryEventStorageAdapter())
+        category_name = data.random_event_category_name()
+        source = event_store.category(category=category_name)
+        stream = event_store.stream(
+            category=category_name, stream=data.random_event_stream_name()
+        )
+        subscriber_state_category = event_store.category(
+            category=data.random_event_category_name()
+        )
+        subscriber_group = data.random_subscriber_group()
+
+        subscriber = make_event_store_subscriber(
+            subscriber_group=subscriber_group,
+            subscription_request=CategoryIdentifier(category=category_name),
+            subscriber_state_category=subscriber_state_category,
+            subscriber_state_persistence_interval=EventCount(3),
+            event_processor=CapturingEventProcessor(),
+            save_state_after_consumption=False,
+        )
+        other_subscriber = make_event_store_subscriber(
+            subscriber_group=subscriber_group,
+            subscription_request=CategoryIdentifier(category=category_name),
+            subscriber_state_category=subscriber_state_category,
+            event_processor=CapturingEventProcessor(),
+        )
+
+        await stream.publish(
+            events=[NewEventBuilder().build(), NewEventBuilder().build()]
+        )
+        await subscriber.accept(source)
+        await subscriber.consume_all()
+        await subscriber.withdraw(source)
+
+        other_events = await stream.publish(
+            events=[NewEventBuilder().build(), NewEventBuilder().build()]
+        )
+        await other_subscriber.accept(source)
+        await other_subscriber.consume_all()
+        await other_subscriber.withdraw(source)
+
+        await stream.publish(events=[NewEventBuilder().build()])
+        await subscriber.accept(source)
+        await subscriber.consume_all()
+
+        state_events = await subscriber_state_category.stream(
+            stream="default"
+        ).read()
+
+        assert [
+            EventConsumerState.deserialise(state_event.payload)
+            for state_event in state_events
+        ] == [
+            EventConsumerState(
+                state={
+                    "last_sequence_number": other_events[-1].sequence_number
+                }
+            )
+        ]

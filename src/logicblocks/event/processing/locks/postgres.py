@@ -1,5 +1,4 @@
 import hashlib
-import math
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -31,6 +30,10 @@ async def _try_lock(cursor: AsyncCursor[Any], lock_name: str) -> bool:
     return bool(await lock_result.fetchone())
 
 
+def lock_timeout_milliseconds(timeout: timedelta | None) -> int:
+    return -(-timeout // timedelta(milliseconds=1)) if timeout else 0
+
+
 async def _try_wait_lock(
     cursor: AsyncCursor[Any], lock_name: str, timeout: timedelta | None = None
 ) -> bool:
@@ -42,7 +45,7 @@ async def _try_wait_lock(
                 SELECT pg_advisory_xact_lock({1});
                 """
             ).format(
-                math.ceil(timeout.total_seconds() * 1000) if timeout else 0,
+                lock_timeout_milliseconds(timeout),
                 get_digest(lock_name),
             ),
         )
@@ -82,6 +85,18 @@ class PostgresLockManager(LockManager):
     async def wait_for_lock(
         self, lock_name: str, *, timeout: timedelta | None = None
     ) -> AsyncGenerator[Lock, None]:
+        """Wait to acquire a lock, optionally up to a timeout.
+
+        Args:
+            lock_name: The name of the lock to acquire.
+            timeout: The maximum time to wait. If `None`, waits
+                indefinitely. Rounded up to a whole number of milliseconds,
+                the resolution of PostgreSQL's `lock_timeout`.
+
+        Yields:
+            the lock, with `timed_out` set to `True` if the timeout
+                elapsed before the lock was acquired.
+        """
         start = time.monotonic_ns()
 
         async with await AsyncConnection.connect(

@@ -109,7 +109,9 @@ class LockManagerCases:
                 assert inner_lock.timed_out is True
                 assert inner_lock.wait_time >= timeout
 
-    async def _wait_for_contended_lock(self, timeout: timedelta) -> Lock:
+    async def _wait_for_contended_lock(
+        self, timeout: timedelta
+    ) -> tuple[bool, bool, bool]:
         lock_manager = self.construct_lock_manager()
         lock_name = "test-lock"
 
@@ -121,35 +123,39 @@ class LockManagerCases:
                 ) as inner_lock:
                     return inner_lock
 
-            return await asyncio.wait_for(
+            inner_lock = await asyncio.wait_for(
                 wait_for_inner_lock(),
                 timeout=(timeout + timedelta(seconds=5)).total_seconds(),
             )
 
+        return (
+            inner_lock.locked,
+            inner_lock.timed_out,
+            inner_lock.wait_time >= timeout,
+        )
+
     async def test_wait_to_obtain_lock_and_timeout_after_whole_seconds(self):
-        timeout = timedelta(seconds=1)
+        outcome = await self._wait_for_contended_lock(timedelta(seconds=1))
 
-        inner_lock = await self._wait_for_contended_lock(timeout)
-
-        assert inner_lock.timed_out is True
+        assert outcome == (False, True, True)
 
     async def test_wait_to_obtain_lock_and_timeout_after_sub_millisecond(
         self,
     ):
-        timeout = timedelta(microseconds=100)
+        outcome = await self._wait_for_contended_lock(
+            timedelta(microseconds=100)
+        )
 
-        inner_lock = await self._wait_for_contended_lock(timeout)
+        assert outcome == (False, True, True)
 
-        assert inner_lock.timed_out is True
-
-    async def test_wait_to_obtain_lock_and_wait_full_timeout_with_seconds(
+    async def test_wait_to_obtain_lock_and_timeout_after_seconds_and_millis(
         self,
     ):
-        timeout = timedelta(seconds=1, milliseconds=500)
+        outcome = await self._wait_for_contended_lock(
+            timedelta(seconds=1, milliseconds=500)
+        )
 
-        inner_lock = await self._wait_for_contended_lock(timeout)
-
-        assert inner_lock.wait_time >= timeout
+        assert outcome == (False, True, True)
 
     async def test_wait_to_obtain_lock_and_wait_for_release(self):
         lock_manager = self.construct_lock_manager()

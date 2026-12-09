@@ -43,7 +43,9 @@ const shared: Step[] = [
 		title: 'Point at a stream',
 		pkgs: ['store', 'types'],
 		text: '<p>The store hands you the <strong>log</strong>, a <strong>category</strong> or a <strong>stream</strong>. These are just addresses. Nothing is read or written yet, and nothing needs creating first.</p><p>The adapter decides where events are kept: in memory here, Postgres in production.</p>',
-		code: `store = EventStore(adapters.InMemoryEventStorageAdapter())
+		code: `store = EventStore(
+    adapters.InMemoryEventStorageAdapter()
+)
 cart = store.stream(category="carts", stream="cart-42")`,
 		inspector: `<div class="ov-nest">
 			<div class="ov-nest__box" data-pkg="store"><span class="ov-nest__label">log <code>EventLog</code></span>
@@ -121,7 +123,9 @@ const onDemand: Step[] = [
 		title: 'Fold it into state',
 		pkgs: ['projection'],
 		text: '<p>A <strong>projector</strong> is a fold. <code>project()</code> starts from <code>initial_state_factory</code>, calls the handler named after each event (<code>item-added</code> → <code>item_added</code>), then calls <code>finalise_state</code>.</p>',
-		code: `class CartProjector(Projector[StreamIdentifier, dict, dict]):
+		code: `class CartProjector(
+    Projector[StreamIdentifier, dict, dict]
+):
     def initial_state_factory(self):
         return {"items": {}, "status": "open"}
 
@@ -160,15 +164,21 @@ projection = await CartProjector().project(source=cart)`,
 		title: 'Save it and search it',
 		pkgs: ['projection', 'query'],
 		text: '<p>A <strong>ProjectionStore</strong> saves projections and finds them again by id, by source, or by searching. Searches are built from the <strong>query</strong> package’s clauses, which each adapter turns into its own query language.</p>',
-		code: `projections = ProjectionStore(InMemoryProjectionStorageAdapter())
+		code: `projections = ProjectionStore(
+    InMemoryProjectionStorageAdapter()
+)
 await projections.save(projection=projection)
 
 open_carts = await projections.search(
     filters=[
         FilterClause(Operator.EQUAL, Path("name"), "cart"),
-        FilterClause(Operator.EQUAL, Path("state", "status"), "open"),
+        FilterClause(
+            Operator.EQUAL, Path("state", "status"), "open"
+        ),
     ],
-    sort=SortClause(fields=[SortField(Path("id"), SortOrder.ASC)]),
+    sort=SortClause(
+        fields=[SortField(Path("id"), SortOrder.ASC)]
+    ),
     paging=OffsetPagingClause(item_count=10),
 )`,
 		inspector: `<table class="ov-table">
@@ -190,10 +200,15 @@ const background: Step[] = [
 		text: '<p>Rather than projecting on demand, you can keep projections up to date as events arrive. A <strong>subscriber</strong> asks for an event source, here the whole <code>carts</code> category, and names the processor to pass events to.</p><p>The <strong>broker</strong> decides which subscribers read which sources. A singleton broker gives each subscriber every source it asks for. A distributed broker shares the sources out across the group, aiming for one live subscriber per source across all your nodes.</p>',
 		code: `subscriber = make_event_store_subscriber(
     subscriber_group="cart-projection",
-    subscription_request=CategoryIdentifier(category="carts"),
-    subscriber_state_category=store.category(category="cart-projection-state"),
+    subscription_request=CategoryIdentifier(
+        category="carts"
+    ),
+    subscriber_state_category=store.category(
+        category="cart-projection-state"
+    ),
     event_processor=ProjectionEventProcessor(
-        projector=CartProjector(), projection_store=projections
+        projector=CartProjector(),
+        projection_store=projections,
     ),
 )
 await broker.register(subscriber)`,
@@ -209,10 +224,14 @@ await broker.register(subscriber)`,
 		title: 'Poll, from the last checkpoint',
 		pkgs: ['processing', 'sources'],
 		text: '<p>A <strong>PollingService</strong> calls <code>subscriber.consume_all()</code> every 200 ms by default. The subscriber loads its last checkpoint and reads only the events after it, using a <code>sequence_number_after</code> constraint.</p>',
-		code: `PollingService(service=CallableService(subscriber.consume_all))
+		code: `PollingService(
+    service=CallableService(subscriber.consume_all)
+)
 
 # each poll reads only what's new, roughly:
-carts.iterate(constraints={constraints.sequence_number_after(6)})`,
+carts.iterate(
+    constraints={constraints.sequence_number_after(6)}
+)`,
 		inspector: `<ol class="ov-events">
 			<li class="is-faint"><span>#4</span><code>cart-41 · checked-out</code><small>already processed</small></li>
 			<li class="is-faint"><span>#6</span><code>cart-42 · item-added</code><small>already processed</small></li>
@@ -226,7 +245,9 @@ carts.iterate(constraints={constraints.sequence_number_after(6)})`,
 		pkgs: ['processing', 'projection'],
 		text: '<p><strong>ProjectionEventProcessor</strong> locates the stored projection for <code>cart-42</code>, applies the event with <code>CartProjector</code> and saves the result.</p><p>Or write your own <code>EventProcessor</code> and do anything in <code>process_event</code>: send an email, call an API, publish more events.</p>',
 		code: `class ReceiptMailer(EventProcessor[StoredEvent]):
-    async def process_event(self, event: StoredEvent) -> None:
+    async def process_event(
+        self, event: StoredEvent
+    ) -> None:
         if event.name == "checked-out":
             await send_receipt(cart_id=event.stream)`,
 		inspector: `<ol class="ov-pipeline">
@@ -520,14 +541,13 @@ const branches = [
 		grid-template-columns: 2.2rem minmax(0, 1fr);
 		gap: 0.1rem 0.5rem;
 		padding: 0.35rem 0.6rem;
-		border: 1px solid var(--es-border);
-		border-left: 3px solid var(--es-added);
+		border: 1px solid color-mix(in oklab, var(--es-added) 55%, transparent);
 		border-radius: 0.45rem;
 	}
 
 	.ov-journey :global(.ov-fold li) {
 		grid-template-columns: 5rem minmax(0, 1fr);
-		border-left-color: var(--sl-color-purple);
+		border-color: color-mix(in oklab, var(--es-done) 55%, transparent);
 	}
 
 	.ov-journey :global(.ov-events li > span),

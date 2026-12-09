@@ -258,7 +258,8 @@ const scenes: Scene[] = [
 
 	.es-cmp__lines :global(li) {
 		padding: 0.4rem 0.6rem;
-		border-left: 3px solid var(--es-border);
+		--tone: var(--es-border);
+		border: 1px solid color-mix(in oklab, var(--tone) 60%, transparent);
 		border-radius: 0.4rem;
 		background: var(--es-surface-raised);
 		color: var(--es-strong);
@@ -269,22 +270,22 @@ const scenes: Scene[] = [
 	}
 
 	.es-cmp__lines :global(li[data-tone='added']) {
-		border-color: var(--es-added);
+		--tone: var(--es-added);
 		color: var(--es-added-text);
 	}
 
 	.es-cmp__lines :global(li[data-tone='removed']) {
-		border-color: var(--es-removed);
+		--tone: var(--es-removed);
 		color: var(--es-removed-text);
 	}
 
 	.es-cmp__lines :global(li[data-tone='done']) {
-		border-color: var(--es-done);
+		--tone: var(--es-done);
 		color: var(--es-done-text);
 	}
 
 	.es-cmp__lines :global(li[data-tone='warn']) {
-		border-color: var(--es-warn);
+		--tone: var(--es-warn);
 		color: var(--es-warn-text);
 	}
 

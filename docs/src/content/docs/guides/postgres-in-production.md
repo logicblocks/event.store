@@ -230,6 +230,20 @@ subscriber for good.
 - Don't write events of an unexpected type into a category that a strict
   processor reads. Give them their own category.
 
+Don't go the other way and catch every exception. A processor that catches
+and logs every exception always returns normally, so the subscriber records
+each event as processed and its checkpoint moves past events that failed for
+a temporary reason, such as a lost database connection or a projection that
+hadn't been written yet. Those events are never retried, and at-least-once
+delivery becomes at-most-once. Catch only the errors you know are
+permanent, and let the rest propagate.
+
+To find skipped events later, publish a failure event for each one, for
+example to a category of its own, with the original event's category, stream
+and position. Once you have fixed the cause, a one-off script can read the
+failure events, load each original event from its stream and pass it to the
+processor again.
+
 See [Handling errors](/event.store/guides/services-and-error-handling/#handling-errors)
 for how the polling service responds to errors.
 
@@ -369,6 +383,11 @@ for the same lock, so they don't help with lock contention.
 
 **Raising on events a processor doesn't recognise.** The subscriber retries
 the same event forever and processes nothing after it. See
+[Make event processors safe against bad events](#make-event-processors-safe-against-bad-events).
+
+**Catching every exception in a processor.** Events that failed for a
+temporary reason, such as a lost connection, are recorded as processed and
+never retried. See
 [Make event processors safe against bad events](#make-event-processors-safe-against-bad-events).
 
 **Only testing against the in-memory adapter.** Lock contention, query plans

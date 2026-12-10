@@ -321,7 +321,10 @@ async def test_finds_projections_by_state():
     await store.save(projection=jane)
 
     found = await store.search(
-        filters=[FilterClause(Operator.EQUAL, Path("state", "town"), "York")],
+        filters=[
+            FilterClause(Operator.EQUAL, Path("name"), "profile"),
+            FilterClause(Operator.EQUAL, Path("state", "town"), "York"),
+        ],
         sort=SortClause(fields=[SortField(Path("id"), SortOrder.ASC)]),
         paging=OffsetPagingClause(item_count=10),
     )

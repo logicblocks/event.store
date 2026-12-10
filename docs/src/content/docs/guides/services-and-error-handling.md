@@ -138,8 +138,47 @@ controls which thread and event loop a service runs on:
 Use a separate thread for a service that blocks its event loop, for
 example with CPU-heavy or synchronous work, so that it doesn't hold up
 the others. The other threads use [uvloop](https://github.com/MagicStack/uvloop)
-event loops. Objects tied to an event loop, such as an `asyncio.Lock` or a
-database connection pool, must be used from the loop that created them.
+event loops.
+
+:::caution
+Objects tied to an event loop must only be used from the loop that
+created them. That includes a database connection pool, and anything
+built on one, such as an event store, projection store or subscriber. A
+`SHARED_THREAD` or `DEDICATED_THREAD` service runs on another loop, so it
+must not use a pool opened on your main event loop. If it does, its
+database calls can hang, or time out waiting for a connection. `asyncio`
+objects such as an `asyncio.Event` or `asyncio.Lock` raise
+`RuntimeError: ... is bound to a different event loop`, but only when a
+task has to wait for them. These failures can depend on timing, so they
+may not show up until production.
+
+Instead, either:
+
+- keep services that use these resources on `MAIN_THREAD`; or
+- create the resources inside the service's `execute` method, so that
+  they're made on the service's own loop:
+
+```python
+class ReportBuilder(Service[None]):
+    def __init__(self, connection_settings: ConnectionSettings):
+        self._connection_settings = connection_settings
+
+    async def execute(self) -> None:
+        async with AsyncConnectionPool[AsyncConnection](
+            self._connection_settings.to_connection_string(), open=False
+        ) as pool:
+            event_store = EventStore(
+                PostgresEventStorageAdapter(connection_source=pool)
+            )
+            ...
+```
+
+The second option suits a self-contained service that runs for a long time.
+Create the pool in the outermost service's `execute`. If you create it in a
+service that a `PollingService` wraps, every poll opens a new pool. Keep the
+event broker and its subscribers on `MAIN_THREAD`, because you register the
+subscribers with the broker on the main loop.
+:::
 
 ### Starting and stopping
 
@@ -312,7 +351,9 @@ poller = PollingService(
 If the wrapped service raises, polling stops and the exception propagates.
 To keep polling through errors, wrap the inner service in an
 [`ErrorHandlingService`](#handling-errors), as in the
-[composed example](#putting-it-together) below.
+[composed example](#putting-it-together) below. To retry a failing poll
+a limited number of times and then stop, see
+[Retrying for a while, then giving up](#retrying-for-a-while-then-giving-up).
 
 ## Process status and health
 
@@ -471,7 +512,8 @@ handler.
   service's result.
 - [`RetryErrorHandler`](/event.store/reference/processing/#logicblocks.event.processing.RetryErrorHandler)
   runs the service again. Without a `retry_strategy` it retries
-  immediately, with no limit. See [Retry strategies](#retry-strategies).
+  immediately, with no limit. See [Retry strategies](#retry-strategies)
+  and [Retrying for a while, then giving up](#retrying-for-a-while-then-giving-up).
 - [`ExitErrorHandler`](/event.store/reference/processing/#logicblocks.event.processing.ExitErrorHandler)
   exits the process. `exit_code_factory(exception)` gives the exit code,
   which defaults to 1.
@@ -831,8 +873,11 @@ asyncio.run(main())
 ```
 
 A strategy instance keeps its state for as long as it lives, so
-`GiveUpAfter` counts attempts across every run of the service. Reset the
-count when the service succeeds if you need a per-run limit.
+`GiveUpAfter` counts attempts across every run of the service. The
+strategy isn't told when a run succeeds, so it can't reset the count
+itself. For a service that runs over and over, such as a poller, count
+failures within a time window instead, as in
+[Retrying for a while, then giving up](#retrying-for-a-while-then-giving-up).
 
 ## Putting it together
 
@@ -917,6 +962,149 @@ asyncio.run(main())
 
 The example prints `ignoring: poll 2 timed out` before the statuses.
 
+### Retrying for a while, then giving up
+
+A subscriber polled through a `RetryErrorHandler` with no limit never
+gives up. If it meets an event it can't process, or the database is
+down, it retries forever, and nothing outside the process can tell.
+`ServiceManager` doesn't react when a background service fails either:
+the other services keep running and the process stays up.
+
+A better pattern is to retry a few times, with a wait, and then give up:
+
+1. `ErrorHandlingService` retries the failing poll, waiting between
+   attempts.
+2. After too many failures, the retry strategy returns an override
+   decision that raises the exception.
+3. The exception stops the `PollingService`.
+4. `StatusTrackingService` reports `ERRORED`.
+5. Your health check sees `ERRORED` and fails, so your orchestrator
+   restarts the process.
+
+A retry strategy is only called when a run fails. It isn't told when a
+later run succeeds, so a simple count would add up occasional failures
+over days until the subscriber gives up. Count failures within a time
+window instead, and forget failures older than the window:
+
+```python
+import asyncio
+import time
+from collections import deque
+from datetime import timedelta
+
+from logicblocks.event.processing import (
+    CallableService,
+    ErrorHandlerDecision,
+    ErrorHandlingService,
+    PollingService,
+    RetryErrorHandler,
+    RetryStrategy,
+    RetryStrategyDecision,
+    ServiceManager,
+    StatusTrackingService,
+    determine_multi_process_status,
+)
+
+
+class GiveUpAfterRepeatedFailures(RetryStrategy):
+    def __init__(self, max_failures: int, window: timedelta, wait: timedelta):
+        if window <= wait * (max_failures - 1):
+            raise ValueError(
+                "window must be longer than (max_failures - 1) waits"
+            )
+        self._window = window.total_seconds()
+        self._wait = wait
+        self._failures: deque[float] = deque(maxlen=max_failures)
+
+    def calculate(self, exception: Exception) -> RetryStrategyDecision:
+        now = time.monotonic()
+        self._failures.append(now)
+        if (
+            len(self._failures) == self._failures.maxlen
+            and now - self._failures[0] <= self._window
+        ):
+            return RetryStrategyDecision.override(
+                ErrorHandlerDecision.raise_exception(exception)
+            )
+        return RetryStrategyDecision.wait(self._wait)
+
+
+polls = 0
+
+
+async def consume_all() -> None:
+    global polls
+    polls += 1
+    print(f"poll {polls}")
+    if polls > 1:
+        raise ConnectionError("database unavailable")
+
+
+async def main():
+    consumer = StatusTrackingService(
+        PollingService(
+            ErrorHandlingService(
+                CallableService(consume_all),
+                error_handler=RetryErrorHandler(
+                    retry_strategy=GiveUpAfterRepeatedFailures(
+                        max_failures=3,
+                        window=timedelta(seconds=10),
+                        wait=timedelta(milliseconds=50),
+                    )
+                ),
+            ),
+            poll_interval=timedelta(milliseconds=50),
+        )
+    )
+
+    async with ServiceManager().register(consumer, name="consumer") as manager:
+        await asyncio.sleep(0.5)
+
+        print(
+            determine_multi_process_status(
+                *(state.service_status for state in manager.services.values())
+            )
+        )
+        print(repr(manager.service("consumer").future.exception()))
+
+    # poll 1
+    # poll 2
+    # poll 3
+    # poll 4
+    # errored
+    # ConnectionError('database unavailable')
+
+
+asyncio.run(main())
+```
+
+`consume_all` stands in for a subscriber's `consume_all`. The first poll
+succeeds and the next three fail. The strategy keeps the times of the last
+`max_failures` failures. When the oldest of them is still within the window,
+it gives up, so polling stops, the status becomes `ERRORED` and the
+exception is kept on the service's future.
+
+In a real service, use longer times, for example up to 5 failures in 10
+minutes with a 30-second wait. The window must be longer than the time
+the failures take to add up: `max_failures - 1` waits, plus the time each
+attempt takes. The constructor checks the waits, but not the attempts, so
+leave room for them. Otherwise the oldest failure drops out of the window
+before the last one arrives, and the strategy never gives up.
+
+The strategy keeps the failure history, so give each service its own
+instance. Pass the statuses of all your services to
+`determine_multi_process_status` in your health check, and fail the
+check when it returns `ERRORED`. Make sure `StatusTrackingService` is the
+outermost wrapper of every polling service. A service without it reports
+`UNKNOWN`, as [Tracking a service's status](#tracking-a-services-status)
+explains, and [`determine_multi_process_status`](#combining-statuses)
+ignores `UNKNOWN`, so the health check wouldn't see that service fail.
+
+:::note
+A future release is expected to include a bounded retry strategy, so you
+won't need to write this yourself.
+:::
+
 ## The event broker as a service
 
 An [`EventBroker`](/event.store/reference/processing/#logicblocks.event.processing.EventBroker)
@@ -938,6 +1126,7 @@ so give it a retry strategy with a wait:
 ```python
 import asyncio
 import logging
+import uuid
 from datetime import timedelta
 
 import structlog
@@ -973,7 +1162,7 @@ async def main():
     store = EventStore(adapter)
 
     broker = make_event_broker(
-        node_id="node-1",
+        node_id=str(uuid.uuid4()),
         broker_type=EventBrokerType.Singleton,
         storage_type=EventBrokerStorageType.InMemory,
         settings=SingletonEventBrokerSettings(

@@ -142,6 +142,23 @@ projection with a name and id that are already stored replaces its state and
 metadata. The stored `source` is kept, even if the new projection has a
 different one.
 
+:::caution[Use an id that never changes]
+If `id_factory` returns a state field that can change, such as an email
+address, a change to that field leaves the old projection behind:
+
+- The next save writes a new projection under the new id. The one under
+  the old id stays, so `load` with the old key still finds it.
+- Both projections now share a source and name. `locate` raises a
+  `ValueError` for that source, and so does `ProjectionEventProcessor` on
+  the stream's next event.
+- Neither `ProjectionStore` nor its adapters can delete a projection.
+
+Use a key that never changes, such as the stream name. To find a
+projection by a field that can change, keep it keyed by stream and search
+on the field instead, as the `find_one` example in
+[`Lookup` and `Search`](#lookup-and-search) does with `Path("state", "email")`.
+:::
+
 You don't need a projector to make a projection. You can construct one
 directly and save it:
 
@@ -283,6 +300,21 @@ A search applies every filter first, then sorts, then takes a page. A
 projection must match all filters. There is no way to combine filters with
 "or".
 
+:::caution[Always filter on the projection name]
+`load` and `locate` filter on the name you pass, but `search` doesn't limit
+itself to one kind of projection. Without a filter on `name`, it returns
+matching projections of every name in the store. The `Lookup` and `Search`
+types don't add one either.
+
+`state_type` doesn't narrow the results. The store converts each match to
+it. A projection of another name with a different shape may fail to
+convert, and then the search raises an error. Worse, one whose state also fits
+`state_type` comes back as if it were the kind you asked for, with no error.
+
+Include `FilterClause(Operator.EQUAL, Path("name"), "<projection name>")` in
+every search, even when the store holds only one kind of projection today.
+:::
+
 The rest of this page shows snippets that run inside `main()` after
 `save_profiles`.
 
@@ -330,6 +362,7 @@ print(jane.id)
 
 org_profiles = Search(
     filters=[
+        FilterClause(Operator.EQUAL, Path("name"), "profile"),
         FilterClause(
             Operator.REGEX_MATCHES, Path("state", "email"), r".*@example\.org$"
         )
@@ -430,7 +463,7 @@ matches first:
 
 ```python
 closest_names = await projection_store.search(
-    filters=[],
+    filters=[FilterClause(Operator.EQUAL, Path("name"), "profile")],
     sort=SortClause(
         fields=[
             SortField(
@@ -474,16 +507,17 @@ projection and set `direction` to
 The projection with `last_id` itself isn't included.
 
 ```python
+profile_filters = [FilterClause(Operator.EQUAL, Path("name"), "profile")]
 by_name = SortClause(fields=[SortField(Path("state", "name"), SortOrder.ASC)])
 
 first_page = await projection_store.search(
-    filters=[], sort=by_name, paging=KeySetPagingClause(item_count=2)
+    filters=profile_filters, sort=by_name, paging=KeySetPagingClause(item_count=2)
 )
 print([p.id for p in first_page])
 # ['alex.jones', 'jane.doe']
 
 second_page = await projection_store.search(
-    filters=[],
+    filters=profile_filters,
     sort=by_name,
     paging=KeySetPagingClause(last_id=first_page[-1].id, item_count=2),
 )
@@ -491,7 +525,7 @@ print([p.id for p in second_page])
 # ['joe.bloggs', 'sam.smith']
 
 previous_page = await projection_store.search(
-    filters=[],
+    filters=profile_filters,
     sort=by_name,
     paging=KeySetPagingClause(
         last_id=second_page[0].id,
@@ -503,9 +537,16 @@ print([p.id for p in previous_page])
 # ['alex.jones', 'jane.doe']
 ```
 
-Backwards pages are still in sort order. Paging uses only the id, so filter
-by `name` as well if the store holds projections from several projectors
-whose ids could overlap.
+Backwards pages are still in sort order.
+
+Key-set paging finds the projection with `last_id` by its id alone, and an
+id is unique only within a name. In memory, the store looks for `last_id`
+among the filtered results, so a filter on `name` is enough. On Postgres,
+it looks up `last_id` across every name and ignores the filters. If a
+projection of another name has the same id, such as one from a different
+projector keyed by the same stream, the page can start from the wrong place,
+with no error. If ids repeat across names, use
+[offset paging](#offset-paging) on Postgres instead.
 
 ### Offset paging
 
@@ -515,7 +556,7 @@ or removed between requests.
 
 ```python
 page_two = await projection_store.search(
-    filters=[],
+    filters=profile_filters,
     sort=by_name,
     paging=OffsetPagingClause(page_number=2, item_count=3),
 )

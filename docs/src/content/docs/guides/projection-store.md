@@ -307,8 +307,8 @@ matching projections of every name in the store. The `Lookup` and `Search`
 types don't add one either.
 
 `state_type` doesn't narrow the results. The store converts each match to
-it. A projection of another name with a different shape fails to convert,
-and the search raises an error. Worse, one whose state also fits
+it. A projection of another name with a different shape may fail to
+convert, and then the search raises an error. Worse, one whose state also fits
 `state_type` comes back as if it were the kind you asked for, with no error.
 
 Include `FilterClause(Operator.EQUAL, Path("name"), "<projection name>")` in
@@ -507,17 +507,17 @@ projection and set `direction` to
 The projection with `last_id` itself isn't included.
 
 ```python
-profiles = [FilterClause(Operator.EQUAL, Path("name"), "profile")]
+profile_filters = [FilterClause(Operator.EQUAL, Path("name"), "profile")]
 by_name = SortClause(fields=[SortField(Path("state", "name"), SortOrder.ASC)])
 
 first_page = await projection_store.search(
-    filters=profiles, sort=by_name, paging=KeySetPagingClause(item_count=2)
+    filters=profile_filters, sort=by_name, paging=KeySetPagingClause(item_count=2)
 )
 print([p.id for p in first_page])
 # ['alex.jones', 'jane.doe']
 
 second_page = await projection_store.search(
-    filters=profiles,
+    filters=profile_filters,
     sort=by_name,
     paging=KeySetPagingClause(last_id=first_page[-1].id, item_count=2),
 )
@@ -525,7 +525,7 @@ print([p.id for p in second_page])
 # ['joe.bloggs', 'sam.smith']
 
 previous_page = await projection_store.search(
-    filters=profiles,
+    filters=profile_filters,
     sort=by_name,
     paging=KeySetPagingClause(
         last_id=second_page[0].id,
@@ -537,8 +537,16 @@ print([p.id for p in previous_page])
 # ['alex.jones', 'jane.doe']
 ```
 
-Backwards pages are still in sort order. Paging uses only the id, which is
-unique only within a name. That is another reason to filter by `name`.
+Backwards pages are still in sort order.
+
+Key-set paging finds the projection with `last_id` by its id alone, and an
+id is unique only within a name. In memory, the store looks for `last_id`
+among the filtered results, so a filter on `name` is enough. On Postgres,
+it looks up `last_id` across every name and ignores the filters. If a
+projection of another name has the same id, such as one from a different
+projector keyed by the same stream, the page can start from the wrong place,
+with no error. If ids repeat across names, use
+[offset paging](#offset-paging) on Postgres instead.
 
 ### Offset paging
 
@@ -548,7 +556,7 @@ or removed between requests.
 
 ```python
 page_two = await projection_store.search(
-    filters=profiles,
+    filters=profile_filters,
     sort=by_name,
     paging=OffsetPagingClause(page_number=2, item_count=3),
 )

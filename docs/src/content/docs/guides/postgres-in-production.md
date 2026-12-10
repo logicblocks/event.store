@@ -240,7 +240,9 @@ permanent, and let the rest propagate.
 
 To find skipped events later, publish a failure event for each one, for
 example to a category of its own, with the original event's category, stream
-and position. You can then replay them once you have fixed the cause.
+and position. Once you have fixed the cause, a one-off script can read the
+failure events, load each original event from its stream and pass it to the
+processor again.
 
 See [Handling errors](/event.store/guides/services-and-error-handling/#handling-errors)
 for how the polling service responds to errors.

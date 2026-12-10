@@ -160,13 +160,24 @@ Instead, either:
 
 ```python
 class ReportBuilder(Service[None]):
-    def __init__(self, conninfo: str):
-        self._conninfo = conninfo
+    def __init__(self, connection_settings: ConnectionSettings):
+        self._connection_settings = connection_settings
 
     async def execute(self) -> None:
-        async with AsyncConnectionPool(self._conninfo, open=False) as pool:
+        async with AsyncConnectionPool[AsyncConnection](
+            self._connection_settings.to_connection_string(), open=False
+        ) as pool:
+            event_store = EventStore(
+                PostgresEventStorageAdapter(connection_source=pool)
+            )
             ...
 ```
+
+The second option suits a self-contained service that runs for a long time.
+Create the pool in the outermost service's `execute`. If you create it in a
+service that a `PollingService` wraps, every poll opens a new pool. Keep the
+event broker and its subscribers on `MAIN_THREAD`, because you register the
+subscribers with the broker on the main loop.
 :::
 
 ### Starting and stopping
@@ -997,17 +1008,21 @@ from logicblocks.event.processing import (
 
 class GiveUpAfterRepeatedFailures(RetryStrategy):
     def __init__(self, max_failures: int, window: timedelta, wait: timedelta):
-        self._max_failures = max_failures
+        if window <= wait * (max_failures - 1):
+            raise ValueError(
+                "window must be longer than (max_failures - 1) waits"
+            )
         self._window = window.total_seconds()
         self._wait = wait
-        self._failures: deque[float] = deque()
+        self._failures: deque[float] = deque(maxlen=max_failures)
 
     def calculate(self, exception: Exception) -> RetryStrategyDecision:
         now = time.monotonic()
         self._failures.append(now)
-        while now - self._failures[0] > self._window:
-            self._failures.popleft()
-        if len(self._failures) >= self._max_failures:
+        if (
+            len(self._failures) == self._failures.maxlen
+            and now - self._failures[0] <= self._window
+        ):
             return RetryStrategyDecision.override(
                 ErrorHandlerDecision.raise_exception(exception)
             )
@@ -1064,20 +1079,26 @@ asyncio.run(main())
 ```
 
 `consume_all` stands in for a subscriber's `consume_all`. The first poll
-succeeds and the next three fail. The third failure within the window
-makes the strategy give up, so polling stops, the status becomes
-`ERRORED` and the exception is kept on the service's future.
+succeeds and the next three fail. The strategy keeps the times of the last
+`max_failures` failures. When the oldest of them is still within the window,
+it gives up, so polling stops, the status becomes `ERRORED` and the
+exception is kept on the service's future.
 
 In a real service, use longer times, for example up to 5 failures in 10
 minutes with a 30-second wait. The window must be longer than the time
 the failures take to add up: `max_failures - 1` waits, plus the time each
-attempt takes. Otherwise the oldest failure drops out of the window
+attempt takes. The constructor checks the waits, but not the attempts, so
+leave room for them. Otherwise the oldest failure drops out of the window
 before the last one arrives, and the strategy never gives up.
 
 The strategy keeps the failure history, so give each service its own
 instance. Pass the statuses of all your services to
 `determine_multi_process_status` in your health check, and fail the
-check when it returns `ERRORED`.
+check when it returns `ERRORED`. Make sure `StatusTrackingService` is the
+outermost wrapper of every polling service. A service without it reports
+`UNKNOWN`, as [Tracking a service's status](#tracking-a-services-status)
+explains, and [`determine_multi_process_status`](#combining-statuses)
+ignores `UNKNOWN`, so the health check wouldn't see that service fail.
 
 :::note
 A future release is expected to include a bounded retry strategy, so you

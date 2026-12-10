@@ -204,7 +204,9 @@ its own state category too, as
 If you pass `subscriber_id`, make it unique to each process as well. The
 distributed broker identifies a subscriber by its group and ID, so processes
 that share both share one record, and both consume the sources allocated
-to that record.
+to that record. When one of those processes stops, it removes the shared
+record, and the others stop receiving sources until they restart. A rolling
+deploy is enough to cause this.
 
 [`make_subscriber`](/event.store/reference/processing/#logicblocks.event.processing.make_subscriber)
 takes the same arguments plus a `subscriber_state_converter`, which decides
@@ -571,6 +573,13 @@ carries on from the last event it processed. See the
 [services and error handling guide](/event.store/guides/services-and-error-handling/)
 for the other error handlers and execution modes.
 
+This example retries every five seconds, for ever. If the failure doesn't
+clear, the subscriber stops making progress, and nothing outside the process
+can see it. In production, retry for a while and then give up, so that a
+health check can see the failure, as
+[Retrying for a while, then giving up](/event.store/guides/services-and-error-handling/#retrying-for-a-while-then-giving-up)
+shows.
+
 ## Shut down
 
 `ServiceManager.stop` cancels every running service. When the broker is
@@ -652,33 +661,37 @@ async def lifespan(app: FastAPI):
             )
         )
 
-        await service_manager.start()
-        try:
+        app.state.event_store = event_store
+        async with service_manager:
             yield
-        finally:
-            await service_manager.stop()
 
 
 app = FastAPI(lifespan=lifespan)
 ```
 
 The application serves requests while the lifespan is paused at `yield`.
-When it shuts down, the `finally` block stops the service manager, and then
-the `async with` block closes the pool. Keep that order. The subscribers and
+When it shuts down, the inner `async with` block stops the service manager,
+and then the outer one closes the pool. Keep that order. The subscribers and
 the broker use the pool until they've been cancelled, and a distributed
 broker removes its subscribers from the `subscribers` table as it stops.
+Request handlers can use the same store through `request.app.state`, so
+they don't need a pool of their own.
 
-The example leaves out error handling to stay short. Add it as shown in
-[Run the broker as a service](#run-the-broker-as-a-service), because a bare
-`PollingService` stops at the first exception.
+The example leaves out error handling to stay short. A bare
+`PollingService` stops at the first exception. Wrap each polling service as
+[Retrying for a while, then giving up](/event.store/guides/services-and-error-handling/#retrying-for-a-while-then-giving-up)
+shows, with `StatusTrackingService` outermost, so that your health check
+can see it fail.
 
 Register the broker and the polling services as `BACKGROUND` services, the
 default. `start` waits for `FOREGROUND` services to finish, so with a
 foreground broker the lifespan never reaches `yield` and the application
 never starts serving.
 
-Don't call `stop_on` here. The web server handles `SIGINT` and `SIGTERM`
-and runs the end of the lifespan when it shuts down. The manager can only
-be stopped once, so a stop from `stop_on` and the stop in `finally` clash.
+Don't call `stop_on` here. It replaces the web server's own `SIGINT` and
+`SIGTERM` handlers, so the server no longer shuts down on those signals, and
+the end of the lifespan may never run. The manager can also only be stopped
+once, so a stop from `stop_on` and the stop at the end of the lifespan
+clash.
 See
 [Stopping on signals](/event.store/guides/services-and-error-handling/#stopping-on-signals).

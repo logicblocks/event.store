@@ -378,7 +378,10 @@ about it.
 Always use time zone aware datetimes in UTC, such as `datetime.now(UTC)`. A
 naive datetime, such as the one `datetime.now()` returns, has no time zone,
 so what it means depends on the time zone of the server that created it. The
-library doesn't add a time zone to a naive datetime.
+library doesn't add a time zone to a naive datetime. On Postgres, the
+database reads a naive datetime in its session time zone, so the stored
+time can be hours out, with no error. The in-memory adapter keeps it naive,
+and comparing it with an aware datetime raises a `TypeError`.
 
 A `StoredEvent` has the same fields, plus the ones the store assigns:
 

@@ -1,23 +1,45 @@
-logicblocks.event.store
-=======================
+<p align="center">
+  <a href="https://logicblocks.github.io/event.store/">
+    <img src="https://raw.githubusercontent.com/logicblocks/event.store/main/docs/src/assets/logicblocks-icon.png" alt="" width="96">
+  </a>
+</p>
 
-![PyPI - Version](https://img.shields.io/pypi/v/logicblocks.event.store)
-![Python - Version](https://img.shields.io/pypi/pyversions/logicblocks.event.store)
-[![Documentation](https://img.shields.io/github/actions/workflow/status/logicblocks/event.store/docs.yaml?branch=main&label=docs)](https://logicblocks.github.io/event.store/)
-![CircleCI](https://img.shields.io/circleci/build/github/logicblocks/event.store)
+<h1 align="center">logicblocks.event.store</h1>
 
-Eventing infrastructure for event-sourced architectures.
+<p align="center">
+  Event sourcing for Python: an asyncio event store, projections and
+  background event processing, with in-memory and PostgreSQL storage.
+</p>
 
-Table of Contents
------------------
+<p align="center">
+  <a href="https://pypi.org/project/logicblocks.event.store/"><img src="https://img.shields.io/pypi/v/logicblocks.event.store" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/logicblocks.event.store/"><img src="https://img.shields.io/pypi/pyversions/logicblocks.event.store" alt="Python versions"></a>
+  <a href="https://app.circleci.com/pipelines/github/logicblocks/event.store"><img src="https://img.shields.io/circleci/build/github/logicblocks/event.store" alt="CircleCI build"></a>
+  <a href="https://github.com/logicblocks/event.store/blob/main/LICENSE.md"><img src="https://img.shields.io/pypi/l/logicblocks.event.store" alt="Licence"></a>
+</p>
 
-- [Installation](#installation)
-- [Usage](#usage)
-- [Features](#features)
-- [Documentation](#documentation)
-- [Development](#development)
-- [Contributing](#contributing)
-- [License](#license)
+<p align="center">
+  <a href="https://logicblocks.github.io/event.store/"><strong>Documentation</strong></a>
+  ·
+  <a href="https://logicblocks.github.io/event.store/getting-started/">Getting started</a>
+  ·
+  <a href="https://logicblocks.github.io/event.store/event-sourcing/">New to event sourcing?</a>
+  ·
+  <a href="https://logicblocks.github.io/event.store/overview/">Library overview</a>
+  ·
+  <a href="https://logicblocks.github.io/event.store/reference/store/">API reference</a>
+</p>
+
+<p align="center">
+  Built and maintained by <a href="https://go-atomic.io/">Atomic Innovation</a>.
+</p>
+
+---
+
+Publish events to streams, fold them into state with projectors and, when you
+need to, keep that state up to date in the background as events arrive. The
+library runs on asyncio throughout, and gives you building blocks rather than
+a framework: there's no aggregate or application model to adopt.
 
 Installation
 ------------
@@ -26,12 +48,12 @@ Installation
 pip install logicblocks-event-store
 ```
 
-Usage
------
+Requires Python 3.13 or later. The library depends on
+[uvloop](https://github.com/MagicStack/uvloop), so it doesn't run on Windows.
 
-### Basic Example
+Quick example
+-------------
 
-<!-- --8<-- [start:basic-example] -->
 ```python
 import asyncio
 
@@ -51,201 +73,114 @@ class ProfileProjector(Projector[StreamIdentifier, dict[str, str]]):
         return source.stream
 
     def profile_created(self, state, event):
-        state["name"] = event.payload["name"]
-        state["email"] = event.payload["email"]
-        return state
+        return {**state, "name": event.payload["name"]}
 
     def date_of_birth_set(self, state, event):
-        state["dob"] = event.payload["dob"]
-        return state
+        return {**state, "dob": event.payload["dob"]}
 
 
 async def main():
-    adapter = adapters.InMemoryEventStorageAdapter()
-    store = EventStore(adapter)
-
+    store = EventStore(adapters.InMemoryEventStorageAdapter())
     stream = store.stream(category="profiles", stream="joe.bloggs")
 
-    # metadata is required; pass metadata=None when the event has no metadata
-    profile_created_event = NewEvent(
-        name="profile-created",
-        payload={"name": "Joe Bloggs", "email": "joe.bloggs@example.com"},
-        metadata=None,
+    await stream.publish(
+        events=[
+            NewEvent(
+                name="profile-created",
+                payload={"name": "Joe Bloggs"},
+                metadata=None,
+            ),
+            NewEvent(
+                name="date-of-birth-set",
+                payload={"dob": "1992-07-10"},
+                metadata={"actor": "user-123"},
+            ),
+        ]
     )
-    date_of_birth_set_event = NewEvent(
-        name="date-of-birth-set",
-        payload={"dob": "1992-07-10"},
-        metadata={"actor": "user-123"},
-    )
 
-    await stream.publish(events=[profile_created_event])
-    await stream.publish(events=[date_of_birth_set_event])
-
-    projector = ProfileProjector()
-    projection = await projector.project(source=stream)
-
+    projection = await ProfileProjector().project(source=stream)
     print(projection.state)
-    # {'name': 'Joe Bloggs', 'email': 'joe.bloggs@example.com',
-    #  'dob': '1992-07-10'}
+    # {'name': 'Joe Bloggs', 'dob': '1992-07-10'}
 
 
 asyncio.run(main())
 ```
 
-`Projector` takes the source identifier type, the state type and, optionally,
-the type of the projection's own metadata, which defaults to `JsonValue`. The
-projection's metadata is separate from the metadata on each event.
-
-The library logs through [structlog](https://www.structlog.org/), so running
-the example also prints debug and info lines for each publish and read. To
-show only warnings and above, configure structlog before running it:
-
-```python
-import logging
-
-import structlog
-
-structlog.configure(
-    wrapper_class=structlog.make_filtering_bound_logger(logging.WARNING)
-)
-```
-<!-- --8<-- [end:basic-example] -->
-
-### Finalising State
-
-Override `finalise_state` to do work once per projection rather than in every
-event handler, for example validation or normalisation. Handlers can then make
-cheap, unvalidated changes and leave the expensive work to the end. This
-example extends the `ProfileProjector` from the
-[basic example](#basic-example):
-
-```python
-class ValidatedProfileProjector(ProfileProjector):
-    def finalise_state(self, state: dict[str, str]) -> dict[str, str]:
-        if "email" not in state:
-            raise ValueError("profile has no email")
-        return {**state, "email": state["email"].strip()}
-```
-
-`finalise_state` is called once at the end of each `project()` call, after
-all events are applied and before `id_factory` derives the projection id,
-including when the source has no events. Keep in mind that:
-
-- with `ProjectionEventProcessor`, which projects one event at a time, it
-  runs once per processed event, so the saving comes from multi-event folds
-  such as rebuilds;
-- its output becomes the starting state when a projection is resumed, either
-  directly via `state=` or, with `ProjectionEventProcessor`, as the state
-  reloaded from the projection store (the processor passes `state=None` for
-  a stream's first event, when nothing is stored yet). So it must not change
-  what later handlers, `update_metadata` or `id_factory` compute.
-  Validation and recomputing derived fields are fine; lossy normalisation,
-  such as clamping or truncation, isn't;
-- its output must survive a round trip through the projection store, and it
-  must not change fields `id_factory` uses for projections that are already
-  stored, otherwise those projections need rebuilding;
-- `update_metadata` and `apply()` see unfinalised state;
-- handlers mustn't rely on coercion or defaults that validation would apply;
-- handlers are found by converting the event name to snake case, and nothing
-  stops that matching a projector method. An event named `finalise-state` is
-  routed to `finalise_state` as if it were a handler and fails with a
-  `TypeError`. Other method names clash the same way: `apply` and `project`
-  also raise a `TypeError`, and `id-factory` silently replaces the state with
-  the projection id. Avoid event names that convert to projector methods;
-- subclasses that override `project()` must call `finalise_state`
-  themselves.
+The library logs through [structlog](https://www.structlog.org/), so you'll
+also see a log line for each publish and read; the
+[Logging](https://logicblocks.github.io/event.store/guides/logging/) guide shows
+how to quieten it. The
+[Getting started](https://logicblocks.github.io/event.store/getting-started/)
+guide walks through a fuller version of this example.
 
 Features
 --------
 
-- **Event modelling**:
-  - _Log / category / stream based_: events are grouped into logs of
-    categories of streams.
-  - _Arbitrary payloads and metadata_: events can have arbitrary payloads and
-    metadata limited only by what the underlying storage backend can support.
-  - _Bi-temporality support_: events included timestamps for both the time the
-    event occurred and the time the event was recorded in the log.
-- **Event storage**:
-  - _Immutable and append only_: the event store is modelled as an append-only
-    log of immutable events.
-  - _Consistency guarantees_: concurrent stream updates can optionally be 
-    handled with optimistic concurrency control.
-  - _Write conditions_: an extensible write condition system allows 
-    pre-conditions to be evaluated before publish.
-  - _Ordering guarantees_: event writes are serialised (at log level by default,
-    but customisable) to guarantee consistent ordering at scan time.
-  - _`asyncio` support_: the event store is implemented using `asyncio` and can 
-    be used in cooperative multitasking applications.
-- **Storage adapters**: 
-  - _Storage adapter abstraction_: adapters are provided for different storage
-    backends, currently including:
-    - an _in-memory_ implementation for testing and experimentation; and 
-    - a _PostgreSQL_ backed implementation for production use.
-  - _Extensible to other backends_: the storage adapter abstract base class is 
-    designed to be relatively easily implemented to support other storage
-    backends.
-- **Projections**:
-  - _Reduction_: event sequences can be reduced to a single value, a projection,
-    using a projector.
-  - _Metadata_: projections have metadata for keeping track of things like 
-    update timestamps, versions, etc.
-  - _Storage_: a general purpose projection store allows easy management of 
-    projections for the majority of use cases, utilising the same adapter 
-    architecture as the event store, with a rich and customisable query language
-    providing store search.
-  - _Snapshotting_: coming soon.
-- **Types**:
-  - _Type hints_: includes type hints for all public classes and functions. 
-  - _Value types_: includes serialisable value types for identifiers, events and
-    projections.
-  - _Pydantic support_: coming soon.
-- **Testing utilities**:
-  - _Builders_: includes builders for events to simplify testing.
-  - _Data generators_: includes random data generators for events and event
-    attributes.
-  - _Storage adapter tests_: includes tests for storage adapters to ensure
-    consistency across implementations.
+- **[Streams, categories and the log](https://logicblocks.github.io/event.store/guides/streams-categories-and-logs/)**:
+  an append-only log of immutable events, grouped into categories of streams,
+  with bi-temporal timestamps and arbitrary payloads and metadata.
+- **[Concurrency and write conditions](https://logicblocks.github.io/event.store/guides/concurrency/)**:
+  optimistic concurrency through composable write conditions, and configurable
+  write serialisation for consistent ordering.
+- **[Projections](https://logicblocks.github.io/event.store/guides/projection-store/)**:
+  fold events into state with a projector, then save, load and search
+  projections with a query language.
+- **[Asynchronous processing](https://logicblocks.github.io/event.store/guides/event-processing/)**:
+  consume events in the background with an event broker and subscribers, on
+  one node or distributed across many.
+- **[In-memory and PostgreSQL storage](https://logicblocks.github.io/event.store/guides/postgres/)**:
+  in-memory adapters for tests, PostgreSQL adapters for production, and an
+  [adapter interface](https://logicblocks.github.io/event.store/guides/custom-storage-adapters/)
+  you can implement yourself.
+- **[Testing utilities](https://logicblocks.github.io/event.store/guides/testing/)**:
+  builders and random data generators for events and projections, and static
+  clocks for deterministic timestamps.
 
-Documentation
--------------
+How it compares
+---------------
 
-- [Documentation](https://logicblocks.github.io/event.store/)
-- [API reference](https://logicblocks.github.io/event.store/reference/store/)
+- **[eventsourcing](https://github.com/pyeventsourcing/eventsourcing)** is the
+  most established event sourcing library for Python. It's built around
+  domain-driven design aggregates and applications, and supports several
+  databases. logicblocks.event.store works one level down: you read and write
+  streams, categories and the log directly, and choose how to model your
+  domain on top.
+- **[KurrentDB](https://www.kurrent.io/)** (formerly EventStoreDB) is a
+  dedicated event database that you run as its own server.
+  logicblocks.event.store is a library that keeps events in a database you
+  already run, with PostgreSQL in production. It isn't affiliated with
+  KurrentDB or EventStoreDB.
 
-Development
------------
+Built by Atomic
+---------------
 
-This project uses [mise](https://mise.jdx.dev/) for tool management. To get
-started:
+<a href="https://go-atomic.io/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/logicblocks/event.store/main/docs/src/assets/atomic-logo-dark.png">
+    <img src="https://raw.githubusercontent.com/logicblocks/event.store/main/docs/src/assets/atomic-logo-light.png" alt="Atomic Innovation" width="200">
+  </picture>
+</a>
 
-```shell
-mise install
-mise run
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed development instructions.
+[Atomic Innovation](https://go-atomic.io/) builds and maintains
+logicblocks.event.store. We help teams design and build event-sourced
+systems, working alongside them until they can carry the work on alone. If
+you're adopting event sourcing and want a hand,
+[get in touch](https://go-atomic.io/contact/).
 
 Contributing
 ------------
 
-Bug reports and pull requests are welcome on GitHub at
-https://github.com/logicblocks/event.store.
+Bug reports and pull requests are welcome on
+[GitHub](https://github.com/logicblocks/event.store). See
+[CONTRIBUTING.md](https://github.com/logicblocks/event.store/blob/main/CONTRIBUTING.md)
+for how to set up a development environment, run the tests and submit changes.
+Contributors are expected to follow the
+[code of conduct](https://github.com/logicblocks/event.store/blob/main/CODE_OF_CONDUCT.md).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on:
-
-- Reporting bugs and requesting features
-- Setting up your development environment
-- Running tests and code quality checks
-- Submitting pull requests
-
-This project is intended to be a safe, welcoming space for collaboration, and
-contributors are expected to adhere to the
-[code of conduct](CODE_OF_CONDUCT.md).
-
-License
+Licence
 -------
 
 Copyright &copy; 2025 LogicBlocks Maintainers
 
 Distributed under the terms of the
-[MIT License](http://opensource.org/licenses/MIT).
+[MIT Licence](https://github.com/logicblocks/event.store/blob/main/LICENSE.md).

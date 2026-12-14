@@ -136,21 +136,6 @@ Features
   builders and random data generators for events and projections, and static
   clocks for deterministic timestamps.
 
-How it compares
----------------
-
-- **[eventsourcing](https://github.com/pyeventsourcing/eventsourcing)** is the
-  most established event sourcing library for Python. It's built around
-  domain-driven design aggregates and applications, and supports several
-  databases. logicblocks.event.store works one level down: you read and write
-  streams, categories and the log directly, and choose how to model your
-  domain on top.
-- **[KurrentDB](https://www.kurrent.io/)** (formerly EventStoreDB) is a
-  dedicated event database that you run as its own server.
-  logicblocks.event.store is a library that keeps events in a database you
-  already run, with PostgreSQL in production. It isn't affiliated with
-  KurrentDB or EventStoreDB.
-
 Built by Atomic
 ---------------
 

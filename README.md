@@ -12,10 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/logicblocks.event.store/"><img src="https://img.shields.io/pypi/v/logicblocks.event.store" alt="PyPI version"></a>
-  <a href="https://pypi.org/project/logicblocks.event.store/"><img src="https://img.shields.io/pypi/pyversions/logicblocks.event.store" alt="Python versions"></a>
-  <a href="https://app.circleci.com/pipelines/github/logicblocks/event.store"><img src="https://img.shields.io/circleci/build/github/logicblocks/event.store" alt="CircleCI build"></a>
-  <a href="https://github.com/logicblocks/event.store/blob/main/LICENSE.md"><img src="https://img.shields.io/pypi/l/logicblocks.event.store" alt="Licence"></a>
+  <a href="https://pypi.org/project/logicblocks.event.store/"><img src="https://img.shields.io/pypi/v/logicblocks.event.store?label=PyPI&color=595fc8" alt="PyPI version"></a>
+  <a href="https://github.com/logicblocks/event.store/blob/main/pyproject.toml"><img src="https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Flogicblocks%2Fevent.store%2Fmain%2Fpyproject.toml&label=Python&color=595fc8" alt="Python version"></a>
+  <a href="https://github.com/logicblocks/event.store/blob/main/LICENSE.md"><img src="https://img.shields.io/pypi/l/logicblocks.event.store?label=Licence&color=595fc8" alt="Licence"></a>
 </p>
 
 <p align="center">

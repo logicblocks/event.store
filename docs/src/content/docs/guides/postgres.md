@@ -215,6 +215,27 @@ asyncio.run(main())
 
 `async with` opens the pool on entry and closes it on exit.
 
+In an application, create one `AsyncConnectionPool` at start-up, with
+`open=False`, and open and close it with the application. Pass that pool to
+the event storage adapter, the projection storage adapter and, as
+`connection_pool=`, to [`make_event_broker`](#event-processing).
+
+The short examples on this page build adapters from `ConnectionSettings`,
+but don't do that in an application. An adapter built that way creates its
+own pool, and psycopg's default pool holds four connections open for as
+long as it is open. A process with several such adapters holds four
+connections for each, every running instance of your service multiplies
+that, and together they can use up the connections the database allows.
+`make_event_broker` still needs `connection_settings` as well as the pool.
+
+Size the shared pool for everything that uses it. psycopg's default
+`max_size` is the same as `min_size`, which is 4. Request handlers, each
+polling subscriber, and the broker all draw on the pool, and a pool that is
+too small shows up as `PoolTimeout` errors or stalled polling under load.
+Set `max_size` to cover your concurrent request handlers, plus one for each
+polling subscriber, plus a couple for the broker. Keep `max_size` times the
+number of running instances below the database's connection limit.
+
 ## The event storage adapter
 
 [`PostgresEventStorageAdapter`](/event.store/reference/store/#logicblocks.event.store.PostgresEventStorageAdapter)
@@ -341,6 +362,8 @@ with both a `ConnectionSettings` and an open `AsyncConnectionPool`. Here,
 [connection pool example](#from-a-connection-pool):
 
 ```python
+import uuid
+
 from logicblocks.event.processing import (
     DistributedEventBrokerSettings,
     EventBrokerStorageType,
@@ -349,7 +372,7 @@ from logicblocks.event.processing import (
 )
 
 event_broker = make_event_broker(
-    node_id="node-1",
+    node_id=str(uuid.uuid4()),
     broker_type=EventBrokerType.Distributed,
     storage_type=EventBrokerStorageType.Postgres,
     connection_settings=connection_settings,

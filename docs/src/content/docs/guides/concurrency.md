@@ -225,6 +225,9 @@ A few things to keep in mind:
 - `position` is `None` when the stream is empty, and `position_is(None)`
   is met only by an empty stream, so the same code works for the first
   write.
+- Don't read the position, or the state you base the decision on, outside
+  the decorated function and pass it in. Every retry then sends the same
+  stale position, so every attempt fails and the retries only add latency.
 - Only `UnmetWriteConditionError` is retried. Other exceptions, such as
   `InsufficientFundsError` here, propagate straight away.
 - If every attempt is rejected, the error from the last attempt propagates.

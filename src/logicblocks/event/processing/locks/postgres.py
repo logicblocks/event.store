@@ -21,6 +21,10 @@ def get_digest(lock_id: str) -> int:
     )
 
 
+def lock_timeout_milliseconds(timeout: timedelta | None) -> float:
+    return timeout / timedelta(milliseconds=1) if timeout else 0
+
+
 async def _try_lock(cursor: AsyncCursor[Any], lock_name: str) -> bool:
     lock_result = await cursor.execute(
         SQL("SELECT pg_try_advisory_xact_lock({0})").format(
@@ -41,7 +45,7 @@ async def _try_wait_lock(
                 SELECT pg_advisory_xact_lock({1});
                 """
             ).format(
-                timeout.microseconds / 1000 if timeout else 0,
+                lock_timeout_milliseconds(timeout),
                 get_digest(lock_name),
             ),
         )
